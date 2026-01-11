@@ -1439,7 +1439,8 @@ static void group_candidates(const PictureControlSet* pcs, const ModeDecisionCon
     const uint8_t mult        = ctx->nic_ctrls.merge_inter_cands_mult;
     bool          merge_inter = false;
     if (mult != UINT8_MAX) {
-        const uint16_t th = (mult * (63 - pcs->scs->static_config.qp)) >> 1;
+        const uint8_t  effective_qp = svt_av1_get_effective_qp(pcs->scs, pcs->ppcs->picture_number).qp;
+        const uint16_t th           = (mult * (63 - effective_qp)) >> 1;
         merge_inter = MIN(ctx->md_me_dist, ctx->md_pme_dist) / (ctx->blk_geom->bwidth * ctx->blk_geom->bheight) < th;
     }
     uint8_t classes[MODE_DECISION_CANDIDATE_MAX_COUNT];
@@ -3235,7 +3236,7 @@ static void pme_search(PictureControlSet* pcs, ModeDecisionContext* ctx, EbPictu
         svt_aom_get_qp_based_th_scaling_factors(pcs->scs->qp_based_th_scaling_ctrls.pme_qp_based_th_scaling,
                                                 &q_weight,
                                                 &q_weight_denom,
-                                                pcs->scs->static_config.qp);
+                                                svt_av1_get_effective_qp(pcs->scs, pcs->ppcs->picture_number).qp);
         full_pel_search_width  = MAX(3, DIVIDE_AND_ROUND(full_pel_search_width * q_weight, q_weight_denom));
         full_pel_search_height = MAX(3, DIVIDE_AND_ROUND(full_pel_search_height * q_weight, q_weight_denom));
     }
@@ -4492,7 +4493,7 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
         svt_aom_get_qp_based_th_scaling_factors(pcs->scs->qp_based_th_scaling_ctrls.txt_qp_based_th_scaling,
                                                 &q_weight,
                                                 &q_weight_denom,
-                                                pcs->scs->static_config.qp);
+                                                svt_av1_get_effective_qp(pcs->scs, pcs->ppcs->picture_number).qp);
         satd_early_exit_th = DIVIDE_AND_ROUND(satd_early_exit_th * q_weight, q_weight_denom);
     }
     uint16_t txb_origin_x           = tx_org[ctx->blk_geom->bsize][is_inter][ctx->tx_depth][ctx->txb_itr].x;
