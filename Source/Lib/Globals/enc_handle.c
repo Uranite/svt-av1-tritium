@@ -5127,6 +5127,9 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.enable_qmpsnr = config_struct->enable_qmpsnr == -1 ? scs->static_config.tune == TUNE_IQ
                                                                           : config_struct->enable_qmpsnr;
 
+    // Daala
+    scs->static_config.enable_daala = config_struct->enable_daala;
+
     // Zones
     if (config_struct->quality_zones && config_struct->num_zones > 0) {
         EB_NO_THROW_MALLOC(scs->static_config.quality_zones, sizeof(SvtAv1QualityZone) * config_struct->num_zones);
