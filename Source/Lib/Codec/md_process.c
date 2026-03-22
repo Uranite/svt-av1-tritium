@@ -453,9 +453,10 @@ EbErrorType svt_aom_mode_decision_context_ctor(ModeDecisionContext* ctx, Sequenc
         .buffer_enable_mask = PICTURE_BUFFER_DESC_FULL_MASK};
     EbPictureBufferDescInitData coeff_init = picture_buffer_desc_init_data;
     coeff_init.bit_depth                   = EB_THIRTYTWO_BIT;
-    // Only SSIM needs all transform trials. Otherwise keep the winner and one challenger.
+    // Only SSIM, IQ and Daala need all transform trials. Otherwise keep the winner and one challenger.
     // The mode candidate supplies slot 0.
-    const bool                  keep_all = scs->static_config.tune == TUNE_SSIM || scs->static_config.tune == TUNE_IQ;
+    const bool keep_all = scs->static_config.tune == TUNE_SSIM || scs->static_config.tune == TUNE_IQ ||
+        scs->static_config.enable_daala >= 2;
     const uint32_t              scratch_count = keep_all ? TX_TYPES - 1 : 1;
     EbPictureBufferDescInitData scratch       = coeff_init;
     scratch.buffer_enable_mask                = PICTURE_BUFFER_DESC_LUMA_MASK;

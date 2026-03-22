@@ -77,6 +77,7 @@ typedef struct ModeDecisionCandidateBuffer {
     uint64_t*   fast_cost;
     uint64_t    full_cost;
     uint64_t    full_cost_ssim;
+    uint64_t    full_cost_daala;
     uint64_t    fast_luma_rate;
     uint64_t    fast_chroma_rate;
     uint64_t    total_rate;
@@ -202,8 +203,12 @@ struct CodingLoopContext_s;
 MvReferenceFrame svt_get_ref_frame_type(uint8_t list, uint8_t ref_idx);
 int              svt_aom_get_sad_per_bit(int qidx, EbBitDepth is_hbd);
 
-int  svt_av1_allow_palette(int allow_palette, BlockSize bsize);
-bool svt_av1_is_lossless_segment(PictureControlSet* pcs, int8_t segment_id);
+int      svt_av1_allow_palette(int allow_palette, BlockSize bsize);
+bool     svt_av1_is_lossless_segment(PictureControlSet* pcs, int8_t segment_id);
+uint64_t svt_spatial_full_distortion_daala_kernel(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
+                                                  uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
+                                                  uint32_t area_width, uint32_t area_height, uint32_t bit_depth,
+                                                  int32_t qindex, int activity_masking);
 #ifdef __cplusplus
 }
 #endif

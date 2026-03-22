@@ -3857,6 +3857,11 @@ static void check_best_indepedant_cfl(PictureControlSet* pcs, EbPictureBufferDes
         cb_full_distortion[DIST_SSIM][DIST_CALC_PREDICTION] = 0;
         cr_full_distortion[DIST_SSIM][DIST_CALC_PREDICTION] = 0;
 
+        cb_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL]   = 0;
+        cr_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL]   = 0;
+        cb_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] = 0;
+        cr_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] = 0;
+
         *cb_coeff_bits = 0;
         *cr_coeff_bits = 0;
 
@@ -4532,7 +4537,7 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
     }
     int             satd_limit = satd_early_exit_th ? INT_MAX : -1;
     const SsimLevel ssim_level = ctx->tune_ssim_level;
-    const bool      keep_all   = ssim_level > SSIM_LVL_1;
+    const bool      keep_all   = ssim_level > SSIM_LVL_1 || ctx->tune_daala_level >= 2;
     TxTrial         trials[TX_TYPES];
     unsigned        best_slot      = 0;
     unsigned        count          = 0;
@@ -4876,7 +4881,51 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
     }
 
     assert(count && count <= TX_TYPES);
-    if (keep_all) {
+    uint64_t daala_pred_dist = 0;
+    uint64_t daala_res_dist  = 0;
+    if (ctx->tune_daala_level >= 2) {
+        const double   factor          = derive_ssim_threshold_factor_for_tx_type_search(pcs->scs);
+        const uint64_t threshold       = (uint64_t)(factor * best_cost_tx_search);
+        uint64_t       best_daala_cost = UINT64_MAX;
+        const uint32_t qindex_daala    = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+        const uint32_t bit_depth       = pcs->scs->static_config.encoder_bit_depth;
+        for (unsigned i = 0; i < count; ++i) {
+            if (trials[i].cost > threshold) {
+                continue;
+            }
+            EbPictureBufferDesc* recon = tx_recon(ctx, cand_bf, i);
+            uint64_t             dist  = svt_spatial_full_distortion_daala_kernel(input_pic->y_buffer,
+                                                                     input_txb_origin_index,
+                                                                     input_pic->y_stride,
+                                                                     recon->y_buffer,
+                                                                     (int32_t)txb_origin_index,
+                                                                     recon->y_stride,
+                                                                     cropped_tx_width,
+                                                                     cropped_tx_height,
+                                                                     bit_depth,
+                                                                     qindex_daala,
+                                                                     1);
+            dist <<= 4;
+            const uint64_t cost = RDCOST(full_lambda, trials[i].bits, dist);
+            if (cost < best_daala_cost || (cost == best_daala_cost && trials[i].cost < trials[best_slot].cost)) {
+                best_daala_cost = cost;
+                daala_res_dist  = dist;
+                best_slot       = i;
+            }
+        }
+        daala_pred_dist = svt_spatial_full_distortion_daala_kernel(input_pic->y_buffer,
+                                                                    input_txb_origin_index,
+                                                                    input_pic->y_stride,
+                                                                    input_bf->pred->y_buffer,
+                                                                    (int32_t)txb_origin_index,
+                                                                    input_bf->pred->y_stride,
+                                                                    cropped_tx_width,
+                                                                    cropped_tx_height,
+                                                                    bit_depth,
+                                                                    qindex_daala,
+                                                                    1)
+            << 4;
+    } else if (keep_all) {
         const double   factor         = derive_ssim_threshold_factor_for_tx_type_search(pcs->scs);
         const uint64_t threshold      = (uint64_t)(factor * best_cost_tx_search);
         uint64_t       best_ssim_cost = UINT64_MAX;
@@ -4980,6 +5029,11 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
         y_full_distortion[DIST_SSIM][DIST_CALC_RESIDUAL] += best_ssim_dist;
     } else if (ssim_level == SSIM_LVL_2) {
         // it doesn't need to update y_full_distortion[DIST_SSIM] since ssim is only used to select best tx type
+    }
+
+    if (ctx->tune_daala_level >= 2) {
+        y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] += daala_pred_dist;
+        y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] += daala_res_dist;
     }
 
     y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL] += best->dist[DIST_CALC_RESIDUAL];
@@ -5177,6 +5231,11 @@ static void perform_tx_partitioning(ModeDecisionCandidateBuffer* cand_bf, ModeDe
                 y_full_distortion[DIST_SSIM][DIST_CALC_PREDICTION] =
                     tx_y_full_distortion[DIST_SSIM][DIST_CALC_PREDICTION];
 
+                y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] =
+                    tx_y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL];
+                y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] =
+                    tx_y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION];
+
                 y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL] = tx_y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL];
                 y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION] =
                     tx_y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION];
@@ -5189,6 +5248,10 @@ static void perform_tx_partitioning(ModeDecisionCandidateBuffer* cand_bf, ModeDe
         } else {
             y_full_distortion[DIST_SSIM][DIST_CALC_RESIDUAL]   = tx_y_full_distortion[DIST_SSIM][DIST_CALC_RESIDUAL];
             y_full_distortion[DIST_SSIM][DIST_CALC_PREDICTION] = tx_y_full_distortion[DIST_SSIM][DIST_CALC_PREDICTION];
+
+            y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] = tx_y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL];
+            y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] =
+                tx_y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION];
 
             y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL]   = tx_y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL];
             y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION] = tx_y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION];
@@ -5593,10 +5656,28 @@ static void perform_dct_dct_tx(PictureControlSet* pcs, ModeDecisionContext* ctx,
                 effective_ac_bias,
                 svt_aom_get_psy_energy_cache(ctx, PLANE_Y));
         }
+        if (ctx->tune_daala_level >= 3) {
+            const uint32_t qindex_daala                         = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+            y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] = svt_spatial_full_distortion_daala_kernel(
+                input_pic->y_buffer,
+                input_txb_origin_index,
+                input_pic->y_stride,
+                cand_bf->pred->y_buffer,
+                (int32_t)txb_origin_index,
+                cand_bf->pred->y_stride,
+                cropped_tx_width,
+                cropped_tx_height,
+                pcs->scs->static_config.encoder_bit_depth,
+                qindex_daala,
+                1);
+        }
 
         // With no coefficients, reconstruction is the copied prediction.
         if (reuse_pred) {
             y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL] = y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION];
+            if (ctx->tune_daala_level >= 3) {
+                y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] = y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION];
+            }
         } else {
             y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL] = qmpsnr
                 ? 0
@@ -5628,9 +5709,28 @@ static void perform_dct_dct_tx(PictureControlSet* pcs, ModeDecisionContext* ctx,
                     effective_ac_bias,
                     svt_aom_get_psy_energy_cache(ctx, PLANE_Y));
             }
+            if (ctx->tune_daala_level >= 3) {
+                const uint32_t qindex_daala                        = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+                y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] = svt_spatial_full_distortion_daala_kernel(
+                    input_pic->y_buffer,
+                    input_txb_origin_index,
+                    input_pic->y_stride,
+                    recon_ptr->y_buffer,
+                    (int32_t)txb_origin_index,
+                    cand_bf->recon->y_stride,
+                    cropped_tx_width,
+                    cropped_tx_height,
+                    pcs->scs->static_config.encoder_bit_depth,
+                    qindex_daala,
+                    1);
+            }
         }
         y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION] <<= 4;
         y_full_distortion[DIST_SSD][DIST_CALC_RESIDUAL] <<= 4;
+        if (ctx->tune_daala_level >= 3) {
+            y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] <<= 4;
+            y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] <<= 4;
+        }
 
         if (qmpsnr) {
             psy_dist[0] = y_full_distortion[DIST_SSD][0];
@@ -5795,7 +5895,7 @@ static void full_loop_core_pd0(PictureControlSet* pcs, ModeDecisionContext* ctx,
                   ctx->mds_subres_step);
 
     perform_tx_pd0(pcs, ctx, cand_bf, ctx->blk_ptr->qindex, &y_coeff_bits, &y_full_distortion[0]);
-    svt_aom_full_cost_pd0(ctx, cand_bf, y_full_distortion, full_lambda, &y_coeff_bits);
+    svt_aom_full_cost_pd0(ctx, cand_bf, y_full_distortion, full_lambda, &y_coeff_bits, DIST_SSD);
 }
 
 extern const uint8_t  svt_aom_eb_av1_var_offs[MAX_SB_SIZE];
@@ -6435,17 +6535,17 @@ static void full_loop_core_light_pd1(PictureControlSet* pcs, ModeDecisionContext
         } // chroma_component > COMPONENT_LUMA
         cand_bf->block_has_coeff = (cand_bf->y_has_coeff || cand_bf->u_has_coeff || cand_bf->v_has_coeff) ? true
                                                                                                           : false;
-        svt_aom_full_cost(
-            pcs,
-            ctx,
-            cand_bf,
-            SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? ctx->full_lambda_md[EB_10_BIT_MD] : ctx->full_lambda_md[EB_8_BIT_MD],
-            y_full_distortion,
-            cb_full_distortion,
-            cr_full_distortion,
-            &y_coeff_bits,
-            &cb_coeff_bits,
-            &cr_coeff_bits);
+        svt_aom_full_cost(pcs,
+                          ctx,
+                          cand_bf,
+                          ctx->hbd_md ? ctx->full_lambda_md[EB_10_BIT_MD] : ctx->full_lambda_md[EB_8_BIT_MD],
+                          y_full_distortion,
+                          cb_full_distortion,
+                          cr_full_distortion,
+                          &y_coeff_bits,
+                          &cb_coeff_bits,
+                          &cr_coeff_bits,
+                          ctx->tune_daala_level >= 2 ? DIST_DAALA : DIST_SSD);
     } else {
         // Only need chroma pred if generating recon
         if (ctx->lpd1_chroma_comp > COMPONENT_LUMA) {
@@ -6778,7 +6878,8 @@ static void full_loop_core(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
                       cr_full_distortion,
                       &y_coeff_bits,
                       &cb_coeff_bits,
-                      &cr_coeff_bits);
+                      &cr_coeff_bits,
+                      ctx->tune_daala_level >= 2 ? DIST_DAALA : DIST_SSD);
     ctx->spatial_sse_recon_cand = ctx->mds_do_spatial_sse ? cand_bf : NULL;
 }
 
@@ -6879,6 +6980,28 @@ static ModeDecisionCandidateBuffer* select_ssim_candidate(const ModeDecisionCont
     return best;
 }
 
+static ModeDecisionCandidateBuffer* select_daala_candidate(const ModeDecisionContext*   ctx,
+                                                           ModeDecisionCandidateBuffer* best, uint64_t threshold,
+                                                           bool use_ssim) {
+    uint64_t best_daala = UINT64_MAX;
+    for (uint32_t i = 0; i < ctx->md_stage_3_total_count; ++i) {
+        ModeDecisionCandidateBuffer* bf = &ctx->cand_bf_pool[ctx->best_candidate_index_array[i]];
+        if (bf->full_cost > threshold) {
+            continue;
+        }
+        const bool better = bf->full_cost_daala < best_daala ||
+            (bf->full_cost_daala == best_daala &&
+             (use_ssim ? (bf->full_cost_ssim < best->full_cost_ssim ||
+                          (bf->full_cost_ssim == best->full_cost_ssim && bf->full_cost < best->full_cost))
+                       : bf->full_cost < best->full_cost));
+        if (better) {
+            best        = bf;
+            best_daala = bf->full_cost_daala;
+        }
+    }
+    return best;
+}
+
 static ModeDecisionCandidateBuffer* md_stage_3(PictureControlSet* pcs, ModeDecisionContext* ctx,
                                                EbPictureBufferDesc* input_pic, BlockLocation* loc) {
     // If EncDec is bypassed, disable features affecting the TX that are usually disabled in EncDec
@@ -6898,6 +7021,7 @@ static ModeDecisionCandidateBuffer* md_stage_3(PictureControlSet* pcs, ModeDecis
     ctx->mds_subres_step          = 0;
     ctx->mds_do_chroma            = (ctx->has_uv && ctx->uv_ctrls.uv_mode <= CHROMA_MODE_1) ? true : false;
     const bool use_ssim           = ctx->tune_ssim_level > SSIM_LVL_0;
+    const bool use_daala          = ctx->tune_daala_level >= 2;
     const bool bias      = !use_ssim && pcs->scs->vq_ctrls.sharpness_ctrls.unipred_bias && pcs->ppcs->is_noise_level;
     uint64_t   best_cost = UINT64_MAX;
     ModeDecisionCandidateBuffer* best  = NULL;
@@ -6905,7 +7029,7 @@ static ModeDecisionCandidateBuffer* md_stage_3(PictureControlSet* pcs, ModeDecis
     for (uint32_t cand_cnt = 0; cand_cnt < ctx->md_stage_3_total_count; cand_cnt++) {
         uint32_t                     cand_bf_index = ctx->best_candidate_index_array[cand_cnt];
         ModeDecisionCandidateBuffer* cand_bf       = &ctx->cand_bf_pool[cand_bf_index];
-        const uint32_t               slot          = use_ssim ? cand_cnt : trial;
+        const uint32_t               slot          = (use_ssim || use_daala) ? cand_cnt : trial;
         // Keep the winner's coefficients intact. The SSIM pass may select any finalist.
         assert(slot < ctx->cand_quant_pool.count - (ctx->max_nics_uv - ctx->max_nics));
         cand_bf->quant     = &ctx->cand_quant_pool.descs[slot];
@@ -6941,6 +7065,10 @@ static ModeDecisionCandidateBuffer* md_stage_3(PictureControlSet* pcs, ModeDecis
             best_cost = cost;
             trial ^= 1;
         }
+    }
+    if (use_daala && ctx->md_stage_3_total_count > 1) {
+        const double factor = pcs->scs->input_resolution >= INPUT_SIZE_1080p_RANGE ? 1.02 : 1.03;
+        return select_daala_candidate(ctx, best, (uint64_t)(factor * best_cost), use_ssim);
     }
     if (use_ssim && ctx->md_stage_3_total_count > 1) {
         const double factor = pcs->scs->input_resolution >= INPUT_SIZE_1080p_RANGE ? 1.02 : 1.03;

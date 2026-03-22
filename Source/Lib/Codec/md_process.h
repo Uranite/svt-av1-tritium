@@ -1319,6 +1319,7 @@ typedef struct ModeDecisionContext {
     // SSIM_LVL_2: use ssim cost to find best tx type in tx_type_search()
     // SSIM_LVL_3: use ssim cost for both decisions
     SsimLevel tune_ssim_level;
+    uint8_t   tune_daala_level;
     // OBMC control signals (flags related to OBMC prediction readiness and bit depth)
     bool obmc_weighted_pred_ready; // Flag indicating if weighted prediction is prepared
     bool obmc_neighbor_luma_pred_ready; // Flag indicating if luma neighbor prediction is prepared
