@@ -1398,18 +1398,18 @@ static void model_rd_for_sb(PictureControlSet* pcs, EbPictureBufferDesc* predict
                                                                                    : scs->enc_ctx->quants_8bit;
         int16_t                quantizer       = table[current_q_index].dequant_qtx[1];
 
-        if (ctx->tune_daala_level >= 4) {
-            sse += svt_spatial_full_distortion_daala_kernel(input_pic->buffer[plane],
-                                                            input_offset,
-                                                            input_pic->stride[plane],
-                                                            prediction_ptr->buffer[plane],
-                                                            0,
-                                                            prediction_ptr->stride[plane],
-                                                            plane ? ctx->blk_geom->bwidth_uv : ctx->blk_geom->bwidth,
-                                                            plane ? ctx->blk_geom->bheight_uv : ctx->blk_geom->bheight,
-                                                            bit_depth,
-                                                            current_q_index,
-                                                            1);
+        if (ctx->tune_daala_level >= 4 && plane == 0) {
+            sse = svt_spatial_full_distortion_daala_kernel(input_pic->buffer[plane],
+                                                           input_offset,
+                                                           input_pic->stride[plane],
+                                                           prediction_ptr->buffer[plane],
+                                                           0,
+                                                           prediction_ptr->stride[plane],
+                                                           plane ? ctx->blk_geom->bwidth_uv : ctx->blk_geom->bwidth,
+                                                           plane ? ctx->blk_geom->bheight_uv : ctx->blk_geom->bheight,
+                                                           bit_depth,
+                                                           current_q_index,
+                                                           1);
         }
 
         model_rd_from_sse(plane == 0 ? ctx->blk_geom->bsize : ctx->blk_geom->bsize_uv,

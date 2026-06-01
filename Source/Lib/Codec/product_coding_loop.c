@@ -986,6 +986,20 @@ static uint64_t pd0_prediction_distortion(PictureControlSet* pcs, ModeDecisionCo
         } else {
             distortion = fn->vf(pred->y_buffer, pred->y_stride, input->y_buffer + src_offset, input->y_stride, &sse);
         }
+        if (ctx->tune_daala_level >= 4) {
+            const uint32_t qindex = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+            distortion            = svt_spatial_full_distortion_daala_kernel(input->y_buffer,
+                                                                             src_offset,
+                                                                             input->y_stride,
+                                                                             pred->y_buffer,
+                                                                             pred_offset,
+                                                                             pred->y_stride,
+                                                                             width,
+                                                                             height,
+                                                                             hbd ? EB_TEN_BIT : EB_EIGHT_BIT,
+                                                                             qindex,
+                                                                             1);
+        }
     }
     return distortion;
 }
@@ -1207,9 +1221,8 @@ static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureCon
                                                                                ctx->hbd_md ? EB_TEN_BIT : EB_EIGHT_BIT,
                                                                                qindex,
                                                                                1);
-                cand_bf->luma_fast_dist += daala_dist;
-                daala_dist <<= 4;
-                luma_fast_dist += daala_dist;
+                cand_bf->luma_fast_dist = daala_dist;
+                luma_fast_dist          = daala_dist << 4;
             }
 
             // Fast Cost
@@ -1430,9 +1443,8 @@ static void fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlS
                                                                              ctx->hbd_md ? EB_TEN_BIT : EB_EIGHT_BIT,
                                                                              qindex,
                                                                              1);
-        cand_bf->luma_fast_dist += daala_dist;
-        daala_dist <<= 4;
-        luma_fast_dist += daala_dist;
+        cand_bf->luma_fast_dist   = daala_dist;
+        luma_fast_dist            = daala_dist << 4;
     }
     if (threshold != UINT16_MAX && best != UINT64_MAX) {
         const uint64_t distortion_cost = RDCOST(full_lambda, 0, luma_fast_dist);
