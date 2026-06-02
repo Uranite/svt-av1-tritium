@@ -790,7 +790,8 @@ void svt_av1_loop_filter_frame(EbPictureBufferDesc* frame_buffer, PictureControl
     }
 }
 
-uint64_t picture_sse_calculations(PictureControlSet* pcs, EbPictureBufferDesc* recon_ptr, int32_t plane) {
+uint64_t picture_sse_calculations(PictureControlSet* pcs, EbPictureBufferDesc* recon_ptr, int32_t plane,
+                                  double dlf_ac_bias) {
     SequenceControlSet* scs      = pcs->ppcs->scs;
     bool                is_16bit = SVT_EFFECTIVE_IS_16BIT_PIPELINE(scs->is_16bit_pipeline);
     assert(plane >= PLANE_Y && plane < MAX_PLANES);
@@ -817,7 +818,18 @@ uint64_t picture_sse_calculations(PictureControlSet* pcs, EbPictureBufferDesc* r
                                       0,
                                       recon_ptr->stride[plane],
                                       input_align_width,
-                                      input_align_height);
+                                      input_align_height) +
+        (dlf_ac_bias ? get_svt_psy_full_dist(input_pic->buffer[plane],
+                                             0,
+                                             input_pic->stride[plane],
+                                             recon_ptr->buffer[plane],
+                                             0,
+                                             recon_ptr->stride[plane],
+                                             input_align_width,
+                                             input_align_height,
+                                             is_16bit,
+                                             dlf_ac_bias)
+                     : 0);
 }
 
 // Back up one stripe for uniform strengths, otherwise the entire plane.
@@ -959,7 +971,8 @@ static INLINE const uint32_t* filter_lpf_edges(const uint32_t* edges, uint8_t* s
     return edges + n;
 }
 
-static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int plane, int level) {
+static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int plane, int level,
+                                 double dlf_ac_bias) {
     PictureParentControlSet*  ppcs   = pcs->ppcs;
     const SequenceControlSet* scs    = pcs->scs;
     const bool                highbd = SVT_EFFECTIVE_IS_16BIT_PIPELINE(scs->is_16bit_pipeline);
@@ -1015,6 +1028,18 @@ static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int 
                      stride,
                      width,
                      bottom - start);
+        if (dlf_ac_bias) {
+            error += get_svt_psy_full_dist(input->buffer[plane],
+                                           start * input->stride[plane],
+                                           input->stride[plane],
+                                           search->pixels,
+                                           (start - y + halo) * stride,
+                                           stride,
+                                           width,
+                                           bottom - start,
+                                           highbd,
+                                           dlf_ac_bias);
+        }
         if (end < height) {
             memcpy(search->pixels, stripe + (rows - halo) * pitch, halo * pitch);
         }
@@ -1023,7 +1048,7 @@ static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int 
     return error;
 }
 
-static int64_t try_filter_frame(PictureControlSet* pcs, LpfSearch* search, int plane, int level) {
+static int64_t try_filter_frame(PictureControlSet* pcs, LpfSearch* search, int plane, int level, double dlf_ac_bias) {
     LoopFilter* lf = &pcs->ppcs->frm_hdr.loop_filter_params;
     if (plane == 0) {
         lf->filter_level[0] = lf->filter_level[1] = level;
@@ -1034,14 +1059,14 @@ static int64_t try_filter_frame(PictureControlSet* pcs, LpfSearch* search, int p
     }
 
     if (!level) {
-        return picture_sse_calculations(pcs, search->recon, plane);
+        return picture_sse_calculations(pcs, search->recon, plane, dlf_ac_bias);
     }
     if (search->edges) {
-        return score_lpf_stripes(pcs, search, plane, level);
+        return score_lpf_stripes(pcs, search, plane, level, dlf_ac_bias);
     }
 
     svt_av1_loop_filter_frame(search->recon, pcs, plane, plane + 1);
-    const int64_t error = picture_sse_calculations(pcs, search->recon, plane);
+    const int64_t error = picture_sse_calculations(pcs, search->recon, plane, dlf_ac_bias);
     copy_lpf_plane(search->recon, plane, search->pixels, false);
     return error;
 }
@@ -1061,7 +1086,7 @@ static int32_t search_filter_level(PictureControlSet* pcs, LpfSearch* search, in
     } else if (plane != 2) {
         search->ready = false;
     }
-    int64_t best_err        = try_filter_frame(pcs, search, plane, filt_mid);
+    int64_t best_err        = try_filter_frame(pcs, search, plane, filt_mid, 0);
     int32_t filt_best       = filt_mid;
     ss_err[filt_mid]        = best_err;
     int32_t tot_convergence = 0;
@@ -1080,7 +1105,7 @@ static int32_t search_filter_level(PictureControlSet* pcs, LpfSearch* search, in
         if (filt_direction <= 0 && filt_low != filt_mid) {
             // Get Low filter error score
             if (ss_err[filt_low] < 0) {
-                ss_err[filt_low] = try_filter_frame(pcs, search, plane, filt_low);
+                ss_err[filt_low] = try_filter_frame(pcs, search, plane, filt_low, 0);
             }
             // If value is close to the best so far then bias towards a lower loop
             // filter value.
@@ -1096,7 +1121,7 @@ static int32_t search_filter_level(PictureControlSet* pcs, LpfSearch* search, in
         // Now look at filt_high
         if (filt_direction >= 0 && filt_high != filt_mid) {
             if (ss_err[filt_high] < 0) {
-                ss_err[filt_high] = try_filter_frame(pcs, search, plane, filt_high);
+                ss_err[filt_high] = try_filter_frame(pcs, search, plane, filt_high, 0);
             }
             // If value is significantly better than previous best, bias added against
             // raising filter value
@@ -1125,6 +1150,85 @@ static int32_t search_filter_level(PictureControlSet* pcs, LpfSearch* search, in
         pcs->best_filt_sse = ss_err[filt_best];
     }
     return filt_best;
+}
+
+static int32_t search_filter_level_alt_dlf(PictureControlSet* pcs, LpfSearch* search, int plane, uint8_t max_dlf,
+                                           uint8_t min_dlf) {
+    double effective_ac_bias;
+    if (plane == 0) {
+        effective_ac_bias = get_effective_ac_bias(
+            pcs->scs->static_config.ac_bias, pcs->slice_type == I_SLICE, pcs->temporal_layer_index);
+    } else {
+        effective_ac_bias = 0;
+    }
+
+    if (!search->edges) {
+        copy_lpf_plane(search->recon, plane, search->pixels, true);
+    } else if (plane != 2) {
+        search->ready = false;
+    }
+
+    uint8_t best_filt = min_dlf;
+    int64_t best_err  = try_filter_frame(pcs, search, plane, best_filt, effective_ac_bias);
+
+    uint8_t filt;
+    int64_t err;
+    for (filt = (min_dlf + 2) >> 1 << 1; filt <= max_dlf; filt += 2) {
+        if ((err = try_filter_frame(pcs, search, plane, filt, effective_ac_bias)) < best_err) {
+            best_filt = filt;
+            best_err  = err;
+        }
+    }
+    if (best_filt >= 1 && (filt = best_filt - 1) >= min_dlf) {
+        if ((err = try_filter_frame(pcs, search, plane, filt, effective_ac_bias)) <= best_err) {
+            best_filt = filt;
+            best_err  = err;
+        }
+    }
+    if ((filt = best_filt + 1) <= max_dlf) {
+        if ((err = try_filter_frame(pcs, search, plane, filt, effective_ac_bias)) < best_err) {
+            best_filt = filt;
+            best_err  = err;
+        }
+    }
+
+    return best_filt;
+}
+
+static INLINE int32_t search_filter_level_facade(PictureControlSet* pcs, LpfSearch* search, int plane,
+                                                 const int32_t* last_frame_filter_level) {
+    if (!pcs->scs->static_config.alt_dlf) {
+        return search_filter_level(pcs, search, plane, last_frame_filter_level);
+    } else {
+        int alt_dlf_maxy = 0, alt_dlf_maxuv = 0, alt_dlf_miny = 0, alt_dlf_minuv = 0;
+        switch (pcs->scs->static_config.alt_dlf) {
+        case 3:
+            alt_dlf_maxy  = 6;
+            alt_dlf_maxuv = 2;
+            alt_dlf_miny  = 0;
+            alt_dlf_minuv = 0;
+            break;
+        case 2:
+            alt_dlf_maxy  = 8;
+            alt_dlf_maxuv = 2;
+            alt_dlf_miny  = 2;
+            alt_dlf_minuv = 0;
+            break;
+        case 1:
+            alt_dlf_maxy  = 10;
+            alt_dlf_maxuv = 2;
+            alt_dlf_miny  = 4;
+            alt_dlf_minuv = 0;
+            break;
+        default:
+            break;
+        }
+        return search_filter_level_alt_dlf(pcs,
+                                           search,
+                                           plane,
+                                           (plane != 0 ? alt_dlf_maxuv : alt_dlf_maxy),
+                                           (plane != 0 ? alt_dlf_minuv : alt_dlf_miny));
+    }
 }
 
 static void me_based_dlf_skip(PictureControlSet* pcs, uint16_t prev_dlf_dist_th, bool* do_y, bool* do_uv) {
@@ -1378,7 +1482,8 @@ EbErrorType svt_av1_pick_filter_level(PictureControlSet* pcs, DlfContext* ctx) {
         if (!do_y) {
             lf->filter_level[0] = lf->filter_level[1] = 0;
         } else if (search_y) {
-            lf->filter_level[0] = lf->filter_level[1] = search_filter_level(pcs, &search, 0, last_frame_filter_level);
+            lf->filter_level[0] = lf->filter_level[1] = search_filter_level_facade(
+                pcs, &search, 0, last_frame_filter_level);
         } else if (last_frame_filter_level[0] || last_frame_filter_level[1]) {
             int32_t prev_dlf_dist = 0;
             int32_t tot_refs      = 0;
@@ -1413,8 +1518,8 @@ EbErrorType svt_av1_pick_filter_level(PictureControlSet* pcs, DlfContext* ctx) {
             lf->filter_level_u = 0;
             lf->filter_level_v = 0;
         } else if (search_uv) {
-            lf->filter_level_u = search_filter_level(pcs, &search, 1, last_frame_filter_level);
-            lf->filter_level_v = search_filter_level(pcs, &search, 2, last_frame_filter_level);
+            lf->filter_level_u = search_filter_level_facade(pcs, &search, 1, last_frame_filter_level);
+            lf->filter_level_v = search_filter_level_facade(pcs, &search, 2, last_frame_filter_level);
         } else {
             lf->filter_level_u = last_frame_filter_level[2];
             lf->filter_level_v = last_frame_filter_level[3];

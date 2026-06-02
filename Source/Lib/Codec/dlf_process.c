@@ -102,7 +102,7 @@ EbErrorType svt_aom_dlf_kernel_iter(void* context) {
         bool        enabled = lf->filter_level[0] || lf->filter_level[1];
         // Check zero separately if the search skipped it.
         if (enabled && pcs->zero_filt_sse == -1 && (pcs->best_filt_sse != -1 || ppcs->is_ref)) {
-            pcs->zero_filt_sse = picture_sse_calculations(pcs, recon_buffer, 0);
+            pcs->zero_filt_sse = picture_sse_calculations(pcs, recon_buffer, 0, 0);
             if (pcs->best_filt_sse != -1 && pcs->zero_filt_sse <= pcs->best_filt_sse) {
                 lf->filter_level[0] = 0;
                 lf->filter_level[1] = 0;
@@ -118,7 +118,7 @@ EbErrorType svt_aom_dlf_kernel_iter(void* context) {
         // Only references export distortion to the next picture's DLF search.
         if (ppcs->is_ref) {
             if (enabled && pcs->best_filt_sse == -1) {
-                pcs->best_filt_sse = picture_sse_calculations(pcs, recon_buffer, 0);
+                pcs->best_filt_sse = picture_sse_calculations(pcs, recon_buffer, 0, 0);
             }
             pcs->dlf_dist_dev = !enabled || pcs->zero_filt_sse == 0
                 ? 0
