@@ -243,6 +243,7 @@
 #define ALT_CDEF_TOKEN "--enable-alt-cdef"
 #define AUTO_TILING_TOKEN "--auto-tiling"
 #define ZONES_TOKEN "--zones"
+#define ALT_DLF_TOKEN "--enable-alt-dlf"
 #define ENABLE_DAALA_TOKEN "--enable-daala"
 #define HIDE_BANNER_TOKEN "--hide-banner"
 
@@ -1219,6 +1220,10 @@ ConfigDescription config_entry_psychovisual[] = {
 
     // Zones
     {ZONES_TOKEN, "CRF/CQP zones, format: start,end,quality;start,end,quality;..., default is no zones"},
+    // Alt DLF
+    {ALT_DLF_TOKEN,
+     "Enable alternative DLF biases."
+     "Default is 0 [0-3]."},
     {ENABLE_DAALA_TOKEN, "Enable Daala distortion metric, default is 0 [0-4]"},
     // Termination
     {NULL, NULL}};
@@ -1488,6 +1493,9 @@ ConfigEntry config_entry[] = {
     // Zones
     {ZONES_TOKEN, "Zones", set_cfg_quality_zones},
 
+
+    // Alt DLF
+    {ALT_DLF_TOKEN, "AltDLF", set_cfg_generic_token},
 
     // Daala
     {ENABLE_DAALA_TOKEN, "EnableDaala", set_cfg_generic_token},
