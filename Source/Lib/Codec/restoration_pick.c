@@ -19,6 +19,7 @@
 #include "restoration.h"
 #include "restoration_pick.h"
 
+#include "mode_decision.h"
 #include "rest_process.h"
 #include "svt_log.h"
 
@@ -92,6 +93,71 @@ static int64_t sse_restoration_unit(const RestSearchCtxt* rsc, const Restoration
     }
 #endif
     return svt_aom_get_sse(src, rsc->src_stride, dst, stride, w, h);
+}
+
+static uint64_t daala_restoration_unit(const RestSearchCtxt* rsc, const RestorationTileLimits* limits,
+                                       const uint8_t* dst, int stride, int32_t highbd, int32_t qindex) {
+    const int is_uv     = rsc->plane > 0;
+    const int w         = limits->h_end - limits->h_start;
+    const int h         = limits->v_end - limits->v_start;
+    uint8_t*  src_buf   = (uint8_t*)rsc->src_buffer + limits->v_start * rsc->src_stride + limits->h_start;
+    uint8_t*  dst_buf   = (uint8_t*)dst;
+    uint32_t  src_stride = rsc->src_stride;
+    uint32_t  dst_stride = stride;
+
+    if (highbd) {
+        src_buf = (uint8_t*)CONVERT_TO_SHORTPTR(src_buf);
+        dst_buf = (uint8_t*)CONVERT_TO_SHORTPTR(dst_buf);
+    }
+
+    uint64_t  total_daala = 0;
+    const int tile_size   = 64;
+    for (int y = 0; y < h; y += tile_size) {
+        for (int x = 0; x < w; x += tile_size) {
+            int      tile_w     = MIN(tile_size, w - x);
+            int      tile_h     = MIN(tile_size, h - y);
+            uint32_t src_offset = y * src_stride + x;
+            uint32_t dst_offset = y * dst_stride + x;
+            total_daala += svt_spatial_full_distortion_daala_kernel(src_buf,
+                                                                    src_offset,
+                                                                    src_stride,
+                                                                    dst_buf,
+                                                                    dst_offset,
+                                                                    dst_stride,
+                                                                    tile_w,
+                                                                    tile_h,
+                                                                    highbd ? EB_TEN_BIT : EB_EIGHT_BIT,
+                                                                    qindex,
+                                                                    1);
+        }
+    }
+
+    if (highbd) {
+        total_daala <<= 4;
+    }
+    (void)is_uv;
+    return total_daala;
+}
+
+static uint64_t daala_restoration_unit_for_info(const RestSearchCtxt* rsc, const RestorationTileLimits* limits,
+                                                const Av1PixelRect* tile_rect, const RestorationUnitInfo* rui) {
+    const Av1Common* cm    = rsc->cm;
+    const int        is_uv = rsc->plane != PLANE_Y;
+    const uint8_t*   dst   = svt_av1_loop_restoration_filter_unit(limits,
+                                                              rui,
+                                                              NULL,
+                                                              NULL,
+                                                              tile_rect,
+                                                              is_uv && cm->subsampling_x,
+                                                              is_uv && cm->subsampling_y,
+                                                              cm->use_highbitdepth,
+                                                              cm->bit_depth,
+                                                              rsc->dgd_buffer,
+                                                              rsc->dgd_stride,
+                                                              rsc->tmpbuf,
+                                                              0);
+    const int32_t qindex = cm->child_pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+    return daala_restoration_unit(rsc, limits, dst, RESTORATION_UNIT_STRIDE, cm->use_highbitdepth, qindex);
 }
 
 static int64_t try_restoration_unit_seg(const RestSearchCtxt* rsc, const RestorationTileLimits* limits,
@@ -1119,7 +1185,10 @@ static void search_switchable(const RestorationTileLimits* limits, const Av1Pixe
                 continue;
             }
         }
-        const int64_t sse         = rusi->sse[r];
+        const int64_t sse  = rusi->sse[r];
+        const int64_t dist = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 && rsc->plane == 0)
+            ? rusi->daala[r]
+            : sse;
         int64_t       coeff_pcost = 0;
         switch (r) {
         case RESTORE_NONE:
@@ -1137,7 +1206,7 @@ static void search_switchable(const RestorationTileLimits* limits, const Av1Pixe
         }
         const int64_t coeff_bits = coeff_pcost << AV1_PROB_COST_SHIFT;
         const int64_t bits       = x->switchable_restore_cost[r] + coeff_bits;
-        double        cost       = RDCOST_DBL(x->rdmult, bits >> 4, sse);
+        double        cost       = RDCOST_DBL(x->rdmult, bits >> 4, dist);
         if (r == 0 || cost < best_cost) {
             best_cost  = cost;
             best_bits  = bits;
@@ -1218,6 +1287,9 @@ static void search_sgrproj_seg(const RestorationTileLimits* limits, const Av1Pix
     } else {
         rusi->sse[RESTORE_SGRPROJ] = try_restoration_unit_seg(rsc, limits, tile, &rui);
     }
+    if (cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 && rsc->plane == 0) {
+        rusi->daala[RESTORE_SGRPROJ] = (int64_t)daala_restoration_unit_for_info(rsc, limits, tile, &rui);
+    }
 }
 
 /* Get the cost/SSE/rate of using self-guided filtering for a given restoration unit. */
@@ -1230,15 +1302,25 @@ static void search_sgrproj_finish(const RestorationTileLimits* limits, const Av1
 
     const Macroblock* const x = rsc->x;
 
-    rusi->sse[RESTORE_SGRPROJ] = rsc->rusi_pic[rest_unit_idx].sse[RESTORE_SGRPROJ];
-    rusi->sgrproj              = rsc->rusi_pic[rest_unit_idx].sgrproj;
+    rusi->sse[RESTORE_SGRPROJ]   = rsc->rusi_pic[rest_unit_idx].sse[RESTORE_SGRPROJ];
+    rusi->daala[RESTORE_SGRPROJ] = rsc->rusi_pic[rest_unit_idx].daala[RESTORE_SGRPROJ];
+    rusi->sgrproj                = rsc->rusi_pic[rest_unit_idx].sgrproj;
 
     const int64_t bits_none = x->sgrproj_restore_cost[0];
     const int64_t bits_sgr  = x->sgrproj_restore_cost[1] +
         (count_sgrproj_bits(&rusi->sgrproj, &rsc->sgrproj) << AV1_PROB_COST_SHIFT);
 
-    double cost_none = RDCOST_DBL(x->rdmult, bits_none >> 4, rusi->sse[RESTORE_NONE]);
-    double cost_sgr  = RDCOST_DBL(x->rdmult, bits_sgr >> 4, rusi->sse[RESTORE_SGRPROJ]);
+    const int64_t dist_none = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
+                               rsc->plane == 0)
+        ? rusi->daala[RESTORE_NONE]
+        : rusi->sse[RESTORE_NONE];
+    const int64_t dist_sgr  = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
+                               rsc->plane == 0)
+        ? rusi->daala[RESTORE_SGRPROJ]
+        : rusi->sse[RESTORE_SGRPROJ];
+
+    double cost_none = RDCOST_DBL(x->rdmult, bits_none >> 4, dist_none);
+    double cost_sgr  = RDCOST_DBL(x->rdmult, bits_sgr >> 4, dist_sgr);
 
     RestorationType rtype                 = (cost_sgr < cost_none) ? RESTORE_SGRPROJ : RESTORE_NONE;
     rusi->best_rtype[RESTORE_SGRPROJ - 1] = rtype;
@@ -1320,6 +1402,9 @@ static void search_wiener_seg(const RestorationTileLimits* limits, const Av1Pixe
     // Perform refinement search for filter coeffs and compute SSE
     rusi->sse[RESTORE_WIENER] = finer_tile_search_wiener_seg(rsc, limits, tile_rect, &rui, wiener_win);
     rusi->wiener              = rui.wiener_info;
+    if (cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 && rsc->plane == 0) {
+        rusi->daala[RESTORE_WIENER] = (int64_t)daala_restoration_unit_for_info(rsc, limits, tile_rect, &rui);
+    }
 
     if (wiener_win != WIENER_WIN) {
         assert(rui.wiener_info.vfilter[0] == 0 && rui.wiener_info.vfilter[WIENER_WIN - 1] == 0);
@@ -1350,7 +1435,8 @@ static void search_wiener_finish(const RestorationTileLimits* limits, const Av1P
     // learned filter and compares it against identity filer. If there is no
     // reduction in the function, the filter is reverted back to identity
 
-    rusi->sse[RESTORE_WIENER] = rsc->rusi_pic[rest_unit_idx].sse[RESTORE_WIENER];
+    rusi->sse[RESTORE_WIENER]   = rsc->rusi_pic[rest_unit_idx].sse[RESTORE_WIENER];
+    rusi->daala[RESTORE_WIENER] = rsc->rusi_pic[rest_unit_idx].daala[RESTORE_WIENER];
     if (rusi->sse[RESTORE_WIENER] == INT64_MAX) {
         rsc->bits += bits_none;
         rsc->sse += rusi->sse[RESTORE_NONE];
@@ -1364,8 +1450,16 @@ static void search_wiener_finish(const RestorationTileLimits* limits, const Av1P
     const int64_t bits_wiener = x->wiener_restore_cost[1] +
         (count_wiener_bits(wiener_win, &rusi->wiener, &rsc->wiener) << AV1_PROB_COST_SHIFT);
 
-    double cost_none   = RDCOST_DBL(x->rdmult, bits_none >> 4, rusi->sse[RESTORE_NONE]);
-    double cost_wiener = RDCOST_DBL(x->rdmult, bits_wiener >> 4, rusi->sse[RESTORE_WIENER]);
+    const int64_t dist_none   = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
+                                 rsc->plane == 0)
+        ? rusi->daala[RESTORE_NONE]
+        : rusi->sse[RESTORE_NONE];
+    const int64_t dist_wiener = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
+                                 rsc->plane == 0)
+        ? rusi->daala[RESTORE_WIENER]
+        : rusi->sse[RESTORE_WIENER];
+    double        cost_none   = RDCOST_DBL(x->rdmult, bits_none >> 4, dist_none);
+    double        cost_wiener = RDCOST_DBL(x->rdmult, bits_wiener >> 4, dist_wiener);
 
     RestorationType rtype          = (cost_wiener < cost_none) ? RESTORE_WIENER : RESTORE_NONE;
     rusi->best_rtype[RESTORE_NONE] = rtype;
@@ -1388,6 +1482,11 @@ static void search_norestore_seg(const RestorationTileLimits* limits, const Av1P
     const int               stride = frame->strides[rsc->plane != PLANE_Y];
     const uint8_t*          pixels = frame->buffers[rsc->plane] + limits->v_start * stride + limits->h_start;
     rusi->sse[RESTORE_NONE]        = sse_restoration_unit(rsc, limits, pixels, stride);
+    if (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 && rsc->plane == 0) {
+        const int32_t highbd      = rsc->cm->use_highbitdepth;
+        const int32_t qindex      = rsc->cm->child_pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+        rusi->daala[RESTORE_NONE] = (int64_t)daala_restoration_unit(rsc, limits, pixels, stride, highbd, qindex);
+    }
 }
 
 // Get the SSE for a resotration unit with no filtering applied
@@ -1399,7 +1498,8 @@ static void search_norestore_finish(const RestorationTileLimits* limits, const A
     RestSearchCtxt*     rsc  = (RestSearchCtxt*)priv;
     RestUnitSearchInfo* rusi = &rsc->rusi[rest_unit_idx];
 
-    rusi->sse[RESTORE_NONE] = rsc->rusi_pic[rest_unit_idx].sse[RESTORE_NONE];
+    rusi->sse[RESTORE_NONE]   = rsc->rusi_pic[rest_unit_idx].sse[RESTORE_NONE];
+    rusi->daala[RESTORE_NONE] = rsc->rusi_pic[rest_unit_idx].daala[RESTORE_NONE];
 
     rsc->sse += rusi->sse[RESTORE_NONE];
 }

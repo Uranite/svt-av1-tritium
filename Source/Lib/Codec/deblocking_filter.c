@@ -23,6 +23,7 @@
 #include "ac_bias.h"
 #include "inv_transforms.h"
 #include "enc_mode_config.h"
+#include "mode_decision.h"
 
 #define DLF_MAX_LVL 4
 static const int32_t  inter_frame_multiplier[INPUT_SIZE_COUNT]      = {6017, 6017, 6017, 12034, 12034, 12034, 12034};
@@ -832,6 +833,58 @@ uint64_t picture_sse_calculations(PictureControlSet* pcs, EbPictureBufferDesc* r
                      : 0);
 }
 
+static uint64_t daala_region_calculations(const EbPictureBufferDesc* input_pic, int plane, uint32_t input_offset,
+                                          int input_stride, const uint8_t* recon, uint32_t recon_offset,
+                                          int recon_stride, int width, int height, uint32_t qindex, bool highbd) {
+    uint64_t  total_daala = 0;
+    const int tile_size   = 64;
+    for (int y = 0; y < height; y += tile_size) {
+        for (int x = 0; x < width; x += tile_size) {
+            const int tile_w = MIN(tile_size, width - x);
+            const int tile_h = MIN(tile_size, height - y);
+            total_daala += svt_spatial_full_distortion_daala_kernel(input_pic->buffer[plane],
+                                                                    input_offset + (uint32_t)y * input_stride + x,
+                                                                    input_stride,
+                                                                    (uint8_t*)recon,
+                                                                    recon_offset + (uint32_t)y * recon_stride + x,
+                                                                    recon_stride,
+                                                                    tile_w,
+                                                                    tile_h,
+                                                                    highbd ? EB_TEN_BIT : EB_EIGHT_BIT,
+                                                                    qindex,
+                                                                    1);
+        }
+    }
+    if (highbd) {
+        total_daala <<= 4;
+    }
+    return total_daala;
+}
+
+static uint64_t picture_daala_calculations(PictureControlSet* pcs, EbPictureBufferDesc* recon_ptr, int32_t plane) {
+    SequenceControlSet* scs      = pcs->ppcs->scs;
+    bool                is_16bit = SVT_EFFECTIVE_IS_16BIT_PIPELINE(scs->is_16bit_pipeline);
+    const uint32_t      ss_x     = scs->subsampling_x;
+    const uint32_t      ss_y     = scs->subsampling_y;
+    const uint16_t      width    = plane ? pcs->ppcs->aligned_width >> ss_x : pcs->ppcs->aligned_width;
+    const uint16_t      height   = plane ? pcs->ppcs->aligned_height >> ss_y : pcs->ppcs->aligned_height;
+
+    EbPictureBufferDesc* input_pic = is_16bit ? pcs->input_frame16bit : pcs->ppcs->enhanced_pic;
+    const uint32_t       qindex    = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+
+    return daala_region_calculations(input_pic,
+                                     plane,
+                                     0,
+                                     input_pic->stride[plane],
+                                     recon_ptr->buffer[plane],
+                                     0,
+                                     recon_ptr->stride[plane],
+                                     width,
+                                     height,
+                                     qindex,
+                                     is_16bit);
+}
+
 // Back up one stripe for uniform strengths, otherwise the entire plane.
 typedef struct LpfSearch {
     EbPictureBufferDesc* recon;
@@ -1009,6 +1062,8 @@ static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int 
     const uint8_t*             src       = search->recon->buffer[plane];
     const EbPictureBufferDesc* input     = highbd ? pcs->input_frame16bit : ppcs->enhanced_pic;
     EbSpatialFullDistType      sse   = highbd ? svt_full_distortion_kernel16_bits : svt_spatial_full_distortion_kernel;
+    const bool                 use_daala = pcs->scs->static_config.enable_daala_filtering >= 3 && plane == 0;
+    const uint32_t             qindex    = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
     int64_t                    error = 0;
     int                        start = 0;
     for (int y = 0; y < height; y += rows) {
@@ -1020,25 +1075,39 @@ static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int 
         edges            = filter_lpf_edges(edges, stripe, stride, plane, limits, level, highbd, bd, VERT_EDGE);
         edges            = filter_lpf_edges(edges, stripe, stride, plane, limits, level, highbd, bd, HORZ_EDGE);
         const int bottom = end == height ? height : end - halo;
-        error += sse(input->buffer[plane],
-                     start * input->stride[plane],
-                     input->stride[plane],
-                     search->pixels,
-                     (start - y + halo) * stride,
-                     stride,
-                     width,
-                     bottom - start);
-        if (dlf_ac_bias) {
-            error += get_svt_psy_full_dist(input->buffer[plane],
-                                           start * input->stride[plane],
-                                           input->stride[plane],
-                                           search->pixels,
-                                           (start - y + halo) * stride,
-                                           stride,
-                                           width,
-                                           bottom - start,
-                                           highbd,
-                                           dlf_ac_bias);
+        if (use_daala) {
+            error += (int64_t)daala_region_calculations(input,
+                                                        plane,
+                                                        start * input->stride[plane],
+                                                        input->stride[plane],
+                                                        search->pixels,
+                                                        (start - y + halo) * stride,
+                                                        stride,
+                                                        width,
+                                                        bottom - start,
+                                                        qindex,
+                                                        highbd);
+        } else {
+            error += sse(input->buffer[plane],
+                         start * input->stride[plane],
+                         input->stride[plane],
+                         search->pixels,
+                         (start - y + halo) * stride,
+                         stride,
+                         width,
+                         bottom - start);
+            if (dlf_ac_bias) {
+                error += get_svt_psy_full_dist(input->buffer[plane],
+                                               start * input->stride[plane],
+                                               input->stride[plane],
+                                               search->pixels,
+                                               (start - y + halo) * stride,
+                                               stride,
+                                               width,
+                                               bottom - start,
+                                               highbd,
+                                               dlf_ac_bias);
+            }
         }
         if (end < height) {
             memcpy(search->pixels, stripe + (rows - halo) * pitch, halo * pitch);
@@ -1049,7 +1118,8 @@ static int64_t score_lpf_stripes(PictureControlSet* pcs, LpfSearch* search, int 
 }
 
 static int64_t try_filter_frame(PictureControlSet* pcs, LpfSearch* search, int plane, int level, double dlf_ac_bias) {
-    LoopFilter* lf = &pcs->ppcs->frm_hdr.loop_filter_params;
+    LoopFilter* lf            = &pcs->ppcs->frm_hdr.loop_filter_params;
+    const bool  use_daala     = pcs->scs->static_config.enable_daala_filtering >= 3 && plane == 0;
     if (plane == 0) {
         lf->filter_level[0] = lf->filter_level[1] = level;
     } else if (plane == 1) {
@@ -1059,6 +1129,9 @@ static int64_t try_filter_frame(PictureControlSet* pcs, LpfSearch* search, int p
     }
 
     if (!level) {
+        if (use_daala) {
+            return (int64_t)picture_daala_calculations(pcs, search->recon, plane);
+        }
         return picture_sse_calculations(pcs, search->recon, plane, dlf_ac_bias);
     }
     if (search->edges) {
@@ -1066,7 +1139,8 @@ static int64_t try_filter_frame(PictureControlSet* pcs, LpfSearch* search, int p
     }
 
     svt_av1_loop_filter_frame(search->recon, pcs, plane, plane + 1);
-    const int64_t error = picture_sse_calculations(pcs, search->recon, plane, dlf_ac_bias);
+    const int64_t error = use_daala ? (int64_t)picture_daala_calculations(pcs, search->recon, plane)
+                                    : (int64_t)picture_sse_calculations(pcs, search->recon, plane, dlf_ac_bias);
     copy_lpf_plane(search->recon, plane, search->pixels, false);
     return error;
 }

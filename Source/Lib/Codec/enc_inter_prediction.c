@@ -523,6 +523,41 @@ void svt_aom_interintra_sse_c(const uint8_t* src, int src_stride, const uint8_t*
     }
 }
 
+static void interintra_daala_rd(PictureControlSet* pcs, const uint8_t* src, int src_stride, const uint8_t* inter,
+                                int inter_stride, uint8_t* const* intra, uint8_t* const* masks, int w, int h,
+                                bool highbd, uint64_t* dist) {
+    DECLARE_ALIGNED(16, uint8_t, pred[2 * MAX_INTERINTRA_SB_SQUARE]);
+    const uint32_t qindex = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+    for (int mode = 0; mode < INTERINTRA_MODES; mode++) {
+#if CONFIG_ENABLE_HIGH_BIT_DEPTH
+        if (highbd) {
+            svt_aom_highbd_blend_a64_mask(
+                pred, w, intra[mode], w, inter, inter_stride, masks[mode], w, w, h, 0, 0, EB_TEN_BIT);
+        } else
+#else
+        (void)highbd;
+#endif
+        {
+            svt_aom_blend_a64_mask(pred, w, intra[mode], w, inter, inter_stride, masks[mode], w, w, h, 0, 0);
+        }
+        uint64_t daala_dist = svt_spatial_full_distortion_daala_kernel((uint8_t*)src,
+                                                                        0,
+                                                                        src_stride,
+                                                                        pred,
+                                                                        0,
+                                                                        w,
+                                                                        w,
+                                                                        h,
+                                                                        highbd ? EB_TEN_BIT : EB_EIGHT_BIT,
+                                                                        qindex,
+                                                                        1);
+        if (highbd) {
+            daala_dist <<= 4;
+        }
+        dist[mode] += daala_dist;
+    }
+}
+
 void svt_aom_interintra_wedge_sse_c(const uint8_t* src, int src_stride, const uint8_t* inter, int inter_stride,
                                     const uint8_t* intra, uint8_t* const* masks, int w, int h, bool highbd,
                                     uint64_t* sse) {
@@ -579,6 +614,19 @@ void svt_aom_pick_interintra(PictureControlSet* pcs, struct ModeDecisionContext*
     int             best;
     svt_aom_interintra_sse(
         src, src_stride, inter, inter_stride, ctx->intrapred_buf, svt_aom_get_ii_masks(bsize), w, h, highbd, sse);
+    if (pcs->scs->static_config.enable_daala_rd) {
+        interintra_daala_rd(pcs,
+                            src,
+                            src_stride,
+                            inter,
+                            inter_stride,
+                            ctx->intrapred_buf,
+                            svt_aom_get_ii_masks(bsize),
+                            w,
+                            h,
+                            highbd,
+                            sse);
+    }
     const int64_t smooth_rd = pick_interintra_mode(
         pcs, ctx, sse, ctx->md_rate_est_ctx->inter_intra_mode_fac_bits[group], INTERINTRA_MODES, &best);
     mi->interintra_mode      = (InterIntraMode)best;
@@ -1398,18 +1446,23 @@ static void model_rd_for_sb(PictureControlSet* pcs, EbPictureBufferDesc* predict
                                                                                    : scs->enc_ctx->quants_8bit;
         int16_t                quantizer       = table[current_q_index].dequant_qtx[1];
 
-        if (ctx->tune_daala_level >= 4 && plane == 0) {
-            sse = svt_spatial_full_distortion_daala_kernel(input_pic->buffer[plane],
-                                                           input_offset,
-                                                           input_pic->stride[plane],
-                                                           prediction_ptr->buffer[plane],
-                                                           0,
-                                                           prediction_ptr->stride[plane],
-                                                           plane ? ctx->blk_geom->bwidth_uv : ctx->blk_geom->bwidth,
-                                                           plane ? ctx->blk_geom->bheight_uv : ctx->blk_geom->bheight,
-                                                           bit_depth,
-                                                           current_q_index,
-                                                           1);
+        if (ctx->tune_daala_level >= 4) {
+            uint64_t daala_dist = svt_spatial_full_distortion_daala_kernel(
+                input_pic->buffer[plane],
+                input_offset,
+                input_pic->stride[plane],
+                prediction_ptr->buffer[plane],
+                0,
+                prediction_ptr->stride[plane],
+                plane ? ctx->blk_geom->bwidth_uv : ctx->blk_geom->bwidth,
+                plane ? ctx->blk_geom->bheight_uv : ctx->blk_geom->bheight,
+                SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT,
+                current_q_index,
+                1);
+            if (SVT_EFFECTIVE_HBD_MD(ctx->hbd_md)) {
+                daala_dist <<= 4;
+            }
+            sse += daala_dist;
         }
 
         model_rd_from_sse(plane == 0 ? ctx->blk_geom->bsize : ctx->blk_geom->bsize_uv,
