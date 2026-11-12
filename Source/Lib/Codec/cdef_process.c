@@ -642,7 +642,7 @@ static void cdef_seg_search(CdefContext* ctx, PictureControlSet* pcs, SequenceCo
                 // planning/accumulation overhead exceeds the work shared by a grid.
                 const bool sparse_primary = use_grid && subsampling_factor == 4 && plan->strength_count <= 2 &&
                     !(plan->secondary_mask | plan->zero_secondary_mask);
-                if (use_grid && !sparse_primary && (!pli || xdec[pli] == ydec[pli])) {
+                if (!(use_daala_cdef && pli == 0) && use_grid && !sparse_primary && (!pli || xdec[pli] == ydec[pli])) {
                     uint64_t ssd[TOTAL_STRENGTHS];
                     svt_cdef_search_fb_10bit(
                         in,
