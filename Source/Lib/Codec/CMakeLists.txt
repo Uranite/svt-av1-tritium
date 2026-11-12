@@ -215,6 +215,8 @@ set(all_files
         pass2_strategy.h
         noise_generation.c
         noise_generation.h
+        photon_noise.c
+        photon_noise.h
         pic_analysis_process.c
         perceptual_cdef/analysis.c
         perceptual_cdef/source_cdef.c
