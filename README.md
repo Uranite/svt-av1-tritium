@@ -124,6 +124,10 @@ Outputs the bitstream in a WebM container instead of IVF, including the encoder 
 
 When no output path is given, the encoder derives one from the input file name (`<input>_tritium.ivf`, `.obu`, or `.webm` depending on the selected format).
 
+- `--fgs-seed` *comma-separated seeds, or -1*
+
+Sets the film grain random seed(s) used for grain synthesis. Multiple seeds are cycled in display order; `-1` selects the built-in seed pool. Default is unset (legacy seed).
+
 
 ### SVT-AV1-HDR
 
