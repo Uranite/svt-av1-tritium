@@ -124,6 +124,9 @@ Outputs the bitstream in a WebM container instead of IVF, including the encoder 
 
 When no output path is given, the encoder derives one from the input file name (`<input>_skibidi.ivf`, `.obu`, or `.webm` depending on the selected format).
 
+- `--photon-noise` *0 to 100000*
+
+Generates a physically motivated photon-noise film grain table from a simulated camera ISO sensitivity. The table is applied as `--fgs-table` during the encode.
 ### SVT-AV1-HDR
 
 - `PQ-optimized Variance Boost curve`
