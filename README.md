@@ -112,6 +112,10 @@ It is most effective in CRF/CQP Random Access mode.
 
 Hides the encoder parameters banner that is normally printed at the start of an encode. This helps keep the console output cleaner if you are scripting or wrapping the encoder.
 
+- `--pin` *0 to core count*
+
+Pins the encoder threads to the first N logical processors of the machine. This gives better control over CPU core usage. Default is 0 (unpinned).
+
 ### SVT-AV1-HDR
 
 - `PQ-optimized Variance Boost curve`
