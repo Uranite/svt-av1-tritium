@@ -1192,7 +1192,10 @@ static void svt_av1_optimize_b(PictureControlSet* pcs, ModeDecisionContext* ctx,
         rweight = 10;
     }
 
-    const int64_t rdmult = (((((int64_t)lambda * plane_rd_mult[is_inter][plane_type]) * rweight) / 100) + 2) >> rshift;
+    const int      prm    = (is_inter && plane_type == PLANE_TYPE_Y && ctx->rdoq_ctrls.inter_y_rd_mult)
+        ? ctx->rdoq_ctrls.inter_y_rd_mult
+        : plane_rd_mult[is_inter][plane_type];
+    const int64_t  rdmult = (((((int64_t)lambda * prm) * rweight) / 100) + 2) >> rshift;
     // With zero rate weight and a fixed EOB, only distortion can improve.
     // Keep the normal search for a truncated scan.
     if (!rdmult && sharpness && !ctx->rdoq_ctrls.cut_off_num &&
@@ -1837,20 +1840,25 @@ uint8_t svt_aom_quantize_inv_quantize(PictureControlSet* pcs, ModeDecisionContex
     }
     const bool highbd = bit_depth > EB_EIGHT_BIT ||
         (is_encode_pass && SVT_EFFECTIVE_IS_16BIT_PIPELINE(scs->is_16bit_pipeline));
-    if (perform_rdoq) {
+    // RDOQ normally starts from fp levels; with inter_quant_b, inter blocks start from deadzone (quantize_b) levels
+    // and RDOQ still runs on them, so perform_rdoq stays set
+    const bool rdoq_on_b_levels = perform_rdoq && ctx->rdoq_ctrls.inter_quant_b && is_inter;
+    if (perform_rdoq && !rdoq_on_b_levels) {
         quantize_fp(coeff, n_coeffs, q, quant_coeff, recon_coeff, eob, scan_order, &qparam, highbd);
-        if (*eob) {
-            const int wh         = tx_size_wide[txsize] * tx_size_high[txsize];
-            const int eob_scaled = *eob * 100;
-            if (eob_scaled >= ctx->rdoq_ctrls.eob_th * wh) {
-                perform_rdoq = false;
-            } else if (eob_scaled >= ctx->rdoq_ctrls.eob_fast_th * wh) {
-                svt_fast_optimize_b(coeff, q, quant_coeff, recon_coeff, eob, txsize, tx_type);
-            }
-        }
-    }
-    if (!perform_rdoq) {
+    } else {
         quantize_b(coeff, n_coeffs, q, quant_coeff, recon_coeff, eob, scan_order, &qparam, highbd);
+    }
+    if (perform_rdoq && *eob) {
+        const int wh         = tx_size_wide[txsize] * tx_size_high[txsize];
+        const int eob_scaled = *eob * 100;
+        if (eob_scaled >= ctx->rdoq_ctrls.eob_th * wh) {
+            perform_rdoq = false;
+        } else if (eob_scaled >= ctx->rdoq_ctrls.eob_fast_th * wh) {
+            svt_fast_optimize_b(coeff, q, quant_coeff, recon_coeff, eob, txsize, tx_type);
+        }
+        if (!perform_rdoq && !rdoq_on_b_levels) {
+            quantize_b(coeff, n_coeffs, q, quant_coeff, recon_coeff, eob, scan_order, &qparam, highbd);
+        }
     }
 
     bool light_rdoq = false;
