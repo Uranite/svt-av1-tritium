@@ -37,6 +37,54 @@
 **************************************
 **************************************/
 
+static EbErrorType allocate_frame_buffer(EbConfig* app_cfg, EbSvtIOFormat* input_ptr, uint32_t bit_depth) {
+    EbSvtAv1EncConfiguration* cfg                 = &app_cfg->config;
+    const int32_t             ten_bit_packed_mode = bit_depth > 8;
+
+    // Chroma subsampling
+    const EbColorFormat color_format  = (EbColorFormat)cfg->encoder_color_format;
+    const uint8_t       subsampling_x = color_format == EB_YUV444 ? 0 : 1;
+    const uint8_t       subsampling_y = (color_format == EB_YUV444 || color_format == EB_YUV422) ? 0 : 1;
+
+    // Determine size of each plane
+    const size_t luma_8bit_size = app_cfg->input_padded_width * app_cfg->input_padded_height *
+        (1 << ten_bit_packed_mode);
+    const uint32_t chroma_width     = (app_cfg->input_padded_width + subsampling_x) >> subsampling_x;
+    const uint32_t chroma_height    = (app_cfg->input_padded_height + subsampling_y) >> subsampling_y;
+    const uint32_t chroma_8bit_size = chroma_width * chroma_height * (1 << ten_bit_packed_mode);
+
+    // Determine
+    input_ptr->y_stride  = app_cfg->input_padded_width;
+    input_ptr->cr_stride = chroma_width;
+    input_ptr->cb_stride = chroma_width;
+
+    input_ptr->luma = 0;
+    input_ptr->cb   = 0;
+    input_ptr->cr   = 0;
+    if (luma_8bit_size) {
+        input_ptr->luma = malloc(luma_8bit_size);
+        if (input_ptr->luma == NULL) {
+            return EB_ErrorInsufficientResources;
+        }
+    }
+
+    if (chroma_8bit_size) {
+        input_ptr->cb = malloc(chroma_8bit_size);
+        input_ptr->cr = malloc(chroma_8bit_size);
+        if (input_ptr->cb == NULL || input_ptr->cr == NULL) {
+            free(input_ptr->luma);
+            free(input_ptr->cb);
+            free(input_ptr->cr);
+            input_ptr->luma = 0;
+            input_ptr->cb   = 0;
+            input_ptr->cr   = 0;
+            return EB_ErrorInsufficientResources;
+        }
+    }
+
+    return EB_ErrorNone;
+}
+
 static EbErrorType allocate_input_buffers(EbConfig* app_cfg) {
     EbBufferHeaderType* header = calloc(1, sizeof(*header));
     if (!header) {
@@ -66,7 +114,7 @@ static EbErrorType allocate_input_buffers(EbConfig* app_cfg) {
 }
 
 static EbErrorType allocate_output_recon_buffers(EbConfig* app_cfg) {
-    const size_t frame_size = frame_layout(app_cfg).size;
+    const size_t frame_size = frame_layout(app_cfg).size * (app_cfg->config.encoder_bit_depth == 8 ? 2 : 1);
 
     // Recon Port
     app_cfg->recon_buffer = malloc(sizeof(*app_cfg->recon_buffer));
@@ -363,6 +411,10 @@ static void deallocate_buffers(EbConfig* app_cfg) {
         free(app_cfg->input_buffer_pool->p_buffer);
         free(app_cfg->input_buffer_pool);
     }
+
+    free(app_cfg->conversion_buffer.luma);
+    free(app_cfg->conversion_buffer.cb);
+    free(app_cfg->conversion_buffer.cr);
 
     // Deallocate output recon buffers
     if (app_cfg->recon_buffer) {
@@ -740,7 +792,11 @@ EbErrorType init_encoder(EbConfig* app_cfg) {
 
     // Send over all configuration parameters
     // Set the Parameters
-    EbErrorType return_error = svt_av1_enc_set_parameter(app_cfg->svt_encoder_handle, &app_cfg->config);
+    EbSvtAv1EncConfiguration config = app_cfg->config;
+    if (config.encoder_bit_depth == 8) {
+        config.encoder_bit_depth = 10;
+    }
+    EbErrorType return_error = svt_av1_enc_set_parameter(app_cfg->svt_encoder_handle, &config);
 
     if (return_error != EB_ErrorNone) {
         return return_error;
@@ -761,6 +817,12 @@ EbErrorType init_encoder(EbConfig* app_cfg) {
 
     if (return_error != EB_ErrorNone) {
         return return_error;
+    }
+    if (app_cfg->config.encoder_bit_depth == 8) {
+        return_error = allocate_frame_buffer(app_cfg, &app_cfg->conversion_buffer, 10);
+        if (return_error != EB_ErrorNone) {
+            return return_error;
+        }
     }
     // STEP 7: Allocate output Recon Buffer
     return_error = allocate_output_recon_buffers(app_cfg);
