@@ -3334,7 +3334,7 @@ static EbErrorType produce_temporally_filtered_pic(PictureParentControlSet** pcs
 
     if ((scs->vq_ctrls.sharpness_ctrls.tf && centre_pcs->is_noise_level && scs->calculate_variance &&
          centre_pcs->pic_avg_variance < VQ_PIC_AVG_VARIANCE_TH) ||
-        TRUE) {
+        1) {
         decay_control[PLANE_Y] = 1;
         decay_control[PLANE_U] = 1;
         decay_control[PLANE_V] = 1;
@@ -3904,7 +3904,7 @@ static EbErrorType produce_temporally_filtered_pic_ld(PictureParentControlSet** 
 
     if ((scs->vq_ctrls.sharpness_ctrls.tf && centre_pcs->is_noise_level && scs->calculate_variance &&
          centre_pcs->pic_avg_variance < VQ_PIC_AVG_VARIANCE_TH) ||
-        TRUE) {
+        1) {
         decay_control = 1;
     } else {
         // Hyper-parameter for filter weight adjustment.
