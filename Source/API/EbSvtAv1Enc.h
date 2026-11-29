@@ -1395,12 +1395,13 @@ typedef struct EbSvtAv1EncConfiguration {
     * Default is 1. */
     uint32_t mc_denoise_tr;
 
-    /* Motion-compensated denoiser SAD soft threshold. The unit is the mean
-    * absolute residual across the represented plane samples, scaled to 64
-    * samples at 8-bit range. Blocks above this threshold get no contribution
-    * from that reference.
+    /* Motion-compensated denoiser SAD soft threshold, normalized to the SAD
+    * of an 8x8 block at 8-bit depth. Blocks at or above this threshold get no
+    * contribution from that reference. Raise it for stronger denoising of
+    * noisy content; higher values may also remove detail. Zero disables
+    * temporal reference contributions.
     *
-    * Default is 50. */
+    * Default is 100. */
     uint32_t mc_denoise_thsad;
 
     /* Motion-compensated denoiser analysis block size.
@@ -1419,8 +1420,8 @@ typedef struct EbSvtAv1EncConfiguration {
     * Default is 50. */
     uint32_t mc_denoise_sigma;
 
-    /* Per-block scene change SAD threshold. Uses the same normalized mean
-    * absolute residual unit as mc_denoise_thsad.
+    /* Per-block scene change SAD threshold. Uses the same normalized SAD
+    * unit as mc_denoise_thsad.
     *
     * Default is 400. */
     uint32_t mc_denoise_thscd1;
