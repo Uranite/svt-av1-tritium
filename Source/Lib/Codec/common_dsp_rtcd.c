@@ -696,7 +696,7 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     } else {
         SET_AVX2_AVX512(svt_mcd_simd_dfttest_plane_with_ctx,
                         svt_mcd_simd_dfttest_plane_with_ctx_c,
-                        mcd_avx2_dfttest_plane_with_ctx,
+                        svt_mcd_avx2_dfttest_plane_with_ctx,
                         mcd_avx512_dfttest_plane_with_ctx);
     }
 #elif defined(ARCH_X86_64)
@@ -705,7 +705,7 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     } else {
         SET_AVX2(svt_mcd_simd_dfttest_plane_with_ctx,
                  svt_mcd_simd_dfttest_plane_with_ctx_c,
-                 mcd_avx2_dfttest_plane_with_ctx);
+                 svt_mcd_avx2_dfttest_plane_with_ctx);
     }
 #else
     SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);

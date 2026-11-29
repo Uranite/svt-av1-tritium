@@ -47,7 +47,8 @@ int mcd_avx2_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes,
                         uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
 int mcd_avx512_mask_merge(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                           uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth);
-int mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth);
+int svt_mcd_avx2_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
+                                        uint32_t bitdepth);
 int mcd_avx512_dfttest_plane_with_ctx(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                       uint32_t bitdepth);
 

@@ -300,7 +300,7 @@ TEST_F(McDenoiseSimdTest, Avx2DftMatchesScalarAcrossDepthsAndTails) {
               svt_mcd_simd_dfttest_plane_with_ctx);
 #endif
     svt_aom_setup_common_rtcd_internal(EB_CPU_FLAGS_AVX2);
-    ASSERT_EQ(mcd_avx2_dfttest_plane_with_ctx,
+    ASSERT_EQ(svt_mcd_avx2_dfttest_plane_with_ctx,
               svt_mcd_simd_dfttest_plane_with_ctx);
 
     struct FrameSize {
