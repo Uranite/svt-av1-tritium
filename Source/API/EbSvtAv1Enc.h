@@ -868,9 +868,6 @@ typedef struct EbSvtAv1EncConfiguration {
     /* Stores the optional film grain synthesis info */
     AomFilmGrain* fgs_table;
 
-    /* New parameters can go in under this line. Also deduct the size of the parameter */
-    /* from the padding array */
-
     /* Variance Boost
      * false = disable Variance Boost
      * true = enable Variance Boost
@@ -1383,7 +1380,6 @@ typedef struct EbSvtAv1EncConfiguration {
     /* Motion-compensated temporal denoising of the input picture
     * (dfttest-style spatial prefilter + hierarchical motion estimation +
     * SAD-weighted motion-compensated temporal aggregation).
-    * Appended here to preserve offsets of the existing public fields.
     *
     * Default is 0 (off). */
     uint32_t mc_denoise;
@@ -1441,21 +1437,18 @@ typedef struct EbSvtAv1EncConfiguration {
     /* Film grain random seeds, cycled in display order.
     * Set through --fgs-seed / FilmGrainSeed; -1 selects the built-in pool.
     * Owned by the app; the library deep-copies it on set_parameter.
-    * Appended here to preserve offsets of the existing public fields.
     * Default is NULL / 0. */
     uint32_t  fgs_seed_count;
     uint16_t* fgs_seeds;
 
     /* Grain amplitude multiplier for automatic film grain analysis
     * (--film-grain -1) only. Range [0, 2]; 0 disables synthesis.
-    * Appended here to preserve offsets of the existing public fields.
     *
     * Default is 1. */
     float fgs_multiplier;
 
-    /* The trailing 128-byte padding reserve is fully consumed by the film-grain
-     * and mc-denoise fields above, so this struct now grows with new fields.
-     * sizeof(EbSvtAv1EncConfiguration) moves from 680 to 688. */
+    /* The padding reserve is exhausted; this public struct no longer keeps
+     * ABI compatibility with older releases. */
 } EbSvtAv1EncConfiguration;
 
 /**
