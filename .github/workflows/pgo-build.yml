@@ -25,8 +25,13 @@ jobs:
     - uses: actions/checkout@v7
       with:
         ref: "refs/heads/pgo-build-tags"
-    - run: GH_TOKEN=${{ github.token }} gh release delete ${{ needs.tag.outputs.tag }} --cleanup-tag
-      continue-on-error: true
+    - name: Delete previous release for this build, if it exists
+      run: |
+        if GH_TOKEN=${{ github.token }} gh release view "${{ needs.tag.outputs.tag }}" >/dev/null 2>&1; then
+          GH_TOKEN=${{ github.token }} gh release delete "${{ needs.tag.outputs.tag }}" --cleanup-tag
+        else
+          echo "No existing release for ${{ needs.tag.outputs.tag }}, nothing to delete."
+        fi
     - name: Commit and push tag to pgo-build-tags branch
       run: |
         git config user.name "github-actions[bot]"
@@ -55,7 +60,8 @@ jobs:
 
           On x86-64 systems, no matter if you're on an Intel or AMD system, you should try these builds in the order of `icelake-server` + `znver5` ⇒ `znver2` ⇒ `x86-64-v3` + `znver2`.  
           If your CPU doesn't support the features required by the `icelake-server` + `znver5` version, often indicated by crashing outright when attempting to make any encodes, you can try the `znver2` version and see if that works. If not, then the `x86-64-v3` + `znver2` version, which should always work on any modern systems.  
-          Some versions might not be available if the GitHub Actions runners we get this time don't support the respective features.  
+
+          Not every variant listed above is guaranteed to be present in a given release. Which builds are published depends on the GitHub Actions runner the workflow is assigned to: if that runner's CPU doesn't support a variant's required features, that variant is skipped and no file is uploaded. For example, a runner without `icelake-server` support produces no `icelake-server` build for that run. Check the release assets for what is actually available.  
 
           Thanks to studies and contributions from afed, Emre, Ironclad, Itachi Uchiha, Khaoklong, Miss Ashenlight, Soda, SwareJonge, Trix, Yiss, and other people in the community for discovering the method to build the fastest binary.  
         prerelease: false
@@ -81,27 +87,21 @@ jobs:
         ffms2: "true"
         cmakeflags: "-DUSE_WEBM_IO=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
 
-    - id: detect-icelake-server-znver5
-      run: ls BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp.exe
-      continue-on-error: true
     - run: cd BuildAction/icelake-server+znver5/static/ffms2 && tar cJf Windows_x86-64_ffms2_icelake-server+znver5.tar.xz SvtAv1EncApp.exe
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp.exe') != ''
     - uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ needs.tag.outputs.tag }}
         files: BuildAction/icelake-server+znver5/static/ffms2/Windows_x86-64_ffms2_icelake-server+znver5.tar.xz
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp.exe') != ''
 
-    - id: detect-znver2
-      run: ls BuildAction/znver2/static/ffms2/SvtAv1EncApp.exe
-      continue-on-error: true
     - run: cd BuildAction/znver2/static/ffms2 && tar cJf Windows_x86-64_ffms2_znver2.tar.xz SvtAv1EncApp.exe
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/ffms2/SvtAv1EncApp.exe') != ''
     - uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ needs.tag.outputs.tag }}
         files: BuildAction/znver2/static/ffms2/Windows_x86-64_ffms2_znver2.tar.xz
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/ffms2/SvtAv1EncApp.exe') != ''
 
     - run: ls BuildAction/x86-64-v3+znver2/static/ffms2/SvtAv1EncApp.exe
     - run: cd BuildAction/x86-64-v3+znver2/static/ffms2 && tar cJf Windows_x86-64_ffms2_x86-64-v3+znver2.tar.xz SvtAv1EncApp.exe
@@ -154,27 +154,21 @@ jobs:
         ffms2: "true"
         cmakeflags: "-DUSE_WEBM_IO=ON"
 
-    - id: detect-icelake-server-znver5
-      run: ls BuildAction/icelake-server+znver5/static/base/SvtAv1EncApp
-      continue-on-error: true
     - run: cd BuildAction/icelake-server+znver5/static/base && tar cJf Linux_x86-64_icelake-server+znver5.tar.xz SvtAv1EncApp
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/base/SvtAv1EncApp') != ''
     - uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ needs.tag.outputs.tag }}
         files: BuildAction/icelake-server+znver5/static/base/Linux_x86-64_icelake-server+znver5.tar.xz
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/base/SvtAv1EncApp') != ''
 
-    - id: detect-znver2
-      run: ls BuildAction/znver2/static/base/SvtAv1EncApp
-      continue-on-error: true
     - run: cd BuildAction/znver2/static/base && tar cJf Linux_x86-64_znver2.tar.xz SvtAv1EncApp
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/base/SvtAv1EncApp') != ''
     - uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ needs.tag.outputs.tag }}
         files: BuildAction/znver2/static/base/Linux_x86-64_znver2.tar.xz
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/base/SvtAv1EncApp') != ''
     
     - run: ls BuildAction/x86-64-v3+znver2/static/base/SvtAv1EncApp
     - run: cd BuildAction/x86-64-v3+znver2/static/base && tar cJf Linux_x86-64_x86-64-v3+znver2.tar.xz SvtAv1EncApp
@@ -184,24 +178,24 @@ jobs:
         files: BuildAction/x86-64-v3+znver2/static/base/Linux_x86-64_x86-64-v3+znver2.tar.xz
   
     - run: ls BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp') != ''
     - run: cd BuildAction/icelake-server+znver5/static/ffms2 && tar cJf Linux_x86-64_ffms2_icelake-server+znver5.tar.xz SvtAv1EncApp
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp') != ''
     - uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ needs.tag.outputs.tag }}
         files: BuildAction/icelake-server+znver5/static/ffms2/Linux_x86-64_ffms2_icelake-server+znver5.tar.xz
-      if: ${{ steps.detect-icelake-server-znver5.outcome != 'failure' }}
+      if: hashFiles('BuildAction/icelake-server+znver5/static/ffms2/SvtAv1EncApp') != ''
 
     - run: ls BuildAction/znver2/static/ffms2/SvtAv1EncApp
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/ffms2/SvtAv1EncApp') != ''
     - run: cd BuildAction/znver2/static/ffms2 && tar cJf Linux_x86-64_ffms2_znver2.tar.xz SvtAv1EncApp
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/ffms2/SvtAv1EncApp') != ''
     - uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ needs.tag.outputs.tag }}
         files: BuildAction/znver2/static/ffms2/Linux_x86-64_ffms2_znver2.tar.xz
-      if: ${{ steps.detect-znver2.outcome != 'failure' }}
+      if: hashFiles('BuildAction/znver2/static/ffms2/SvtAv1EncApp') != ''
 
     - run: ls BuildAction/x86-64-v3+znver2/static/ffms2/SvtAv1EncApp
     - run: cd BuildAction/x86-64-v3+znver2/static/ffms2 && tar cJf Linux_x86-64_ffms2_x86-64-v3+znver2.tar.xz SvtAv1EncApp
