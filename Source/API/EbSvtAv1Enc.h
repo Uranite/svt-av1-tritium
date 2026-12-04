@@ -1190,7 +1190,8 @@ typedef struct EbSvtAv1EncConfiguration {
       *  1: minimum CDEF scaling
       *  8: ~0.5x CDEF scaling
       *  30: 2x CDEF scaling
-      *  Default is 15 (1x scaling). */
+      *  Default is 15 (1x scaling).
+      */
     uint8_t cdef_scaling;
 
     /**
@@ -1362,34 +1363,38 @@ typedef struct EbSvtAv1EncConfiguration {
 
     /**
      * @brief Prevent macroblocks from being boosted to very low q.
-     *
-     * Default is 0. 0 = off, 1 = on.
+     * 0: disabled
+     * 1: enabled
+     * Default is 0
      */
     bool low_q_taper;
 
     /**
      * @brief Container format of the output bitstream, as selected by the
-     * application. The library does not parse or validate the container; the
-     * value is carried through so the configuration banner can report it.
-     * 0: IVF, 1: OBU, 2: WebM
-     *
-     * Default is 0.
+     * application.
+     * 0: IVF
+     * 1: OBU
+     * 2: WebM
+     * Default is 0
      */
     uint8_t output_format;
 
-    /* Film grain random seeds, cycled in display order.
-    * Set through --fgs-seed / FilmGrainSeed; -1 selects the built-in pool.
-    * Owned by the app; the library deep-copies it on set_parameter.
-    * The pair is deducted from the trailing padding budget so
-    * sizeof(EbSvtAv1EncConfiguration) is unchanged.
-    * Default is NULL / 0. */
+    /**
+     * @brief Film grain random seeds, cycled in display order.
+     * Set through --fgs-seed / FilmGrainSeed.
+     * -1: use the built-in seed pool
+     * Default is NULL / 0.
+     */
     uint32_t  fgs_seed_count;
     uint16_t* fgs_seeds;
 
-    /* Grain amplitude multiplier for automatic film grain analysis
-    * (--film-grain -1) only. Range [0, 2]; 0 disables synthesis.
-    *
-    * Default is 1. */
+    /**
+     * @brief Grain amplitude multiplier for automatic film grain analysis
+     * (--film-grain -1) only.
+     * 0: disabled
+     * 0-2: grain amplitude multiplier
+     * Default is 1.
+     */
     float fgs_multiplier;
 
     // clang-format off
