@@ -214,9 +214,21 @@ jobs:
         fetch-depth: 0
         fetch-tags: true
 
+    - name: Install FFmpeg
+      run: brew install ffmpeg
+
+    - name: Prepare PGO video
+      run: |
+        git clone --depth 1 --branch FoodMarket2 https://github.com/Akatmks/build-svt-av1 PGO
+        rm -rf PGO/.git
+        cd PGO
+        cat PGO.mkv.* > PGO.mkv
+        ffmpeg -i PGO.mkv -strict -1 -f yuv4mpegpipe -pix_fmt yuv420p10le PGO.y4m
+        rm -f PGO.mkv PGO.mkv.*
+
     - uses: Akatmks/build-svt-av1@v2
       with:
-        pgo-video: "FoodMarket2"
+        pgo-video: "false"
         pgo-parameters: "--crf 20.00 --tune 0 --film-grain 8 --enable-dlf 2"
         ffms2: "true"
         cmakeflags: "-DUSE_WEBM_IO=ON"
