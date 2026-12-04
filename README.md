@@ -288,7 +288,7 @@ Restricts available transform sizes to a maximum of 32x32 or 64x64 pixels. Can h
 
 - `--adaptive-film-grain` *0 and 1* (**[Merged to Mainline](https://gitlab.com/AOMediaCodec/SVT-AV1/-/merge_requests/2347)**)
 
-Adaptively varies the film grain blocksize based on the resolution of the input video. Often greatly improves the consistency of film grain in the output video, reducing grain patterns.
+Adaptively varies the film grain blocksize based on the resolution of the input video. Often greatly improves the consistency of film grain in the output video, reducing grain patterns. Disabled by default.
 
 - `Odd dimension encoding support` (**[Merged to Mainline](https://gitlab.com/AOMediaCodec/SVT-AV1/-/merge_requests/2350)**)
 
@@ -340,6 +340,7 @@ SVT-AV1-Tritium Defaults:
 
 - `--scd 1` by default.
 - `--auto-tiling 1` by default.
+- `--adaptive-film-grain 0` by default.
 - `--qm-min 4` by default (SVT-AV1-HDR uses 6).
 - `--qm-max 15` by default (SVT-AV1-HDR uses 10).
 

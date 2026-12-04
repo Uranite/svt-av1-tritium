@@ -80,7 +80,7 @@ For more information on valid values for specific keys, refer to the [EbEncSetti
 | **PinnedExecution**              | --pin                       | [0, core count]                | 0           | Pin the execution to the first N cores. If `--lp` is not specified, the default parallelism is based on N cores instead of all cores. Refer to Appendix A.1 |
 | **FastDecode**                   | --fast-decode               | [0,3]                          | 0           | Tune settings to output bitstreams that can be decoded faster, [0 = OFF, 1,2 = levels for decode-targeted optimization (2 yields faster decoder speed), 3 = experimental, needs the ENABLE_FAST_DECODE_3 build option: 2 plus, for still images (--avif 1), CDEF and loop restoration off, quantization matrices on (luma 5, chroma 4), key-frame lambda scale 192, filter intra off and decoder-complexity RD terms; options set on the command line or through svt_av1_enc_parse_parameter() win (API callers assigning default values directly mark them in fast_decode_user_opts), other encodes behave as 2]. Defaults to 5 temporal layers structure but may override with --hierarchical-levels|
 | **Tune**                         | --tune                      | [0-6]                          | 1           | Optimize the encoding process for different desired outcomes [0 = VQ (video and still image), 1 = PSNR (video and still image), 2 = SSIM (video and still image), 3 = IQ (still image only), 4 = MS-SSIM (video and still image), 5 = VMAF (video only), 6 = Film Grain]  |
-| **AdaptiveFilmGrain**            | --adaptive-film-grain       | [0,1]                          | 1           | Allows film grain synthesis to be sourced from different block sizes depending on resolution                  |
+| **AdaptiveFilmGrain**            | --adaptive-film-grain       | [0,1]                          | 0           | Allows film grain synthesis to be sourced from different block sizes depending on resolution                  |
 | **MaxTxSize**                    | --max-tx-size               | [32,64]                        | 64          | Restricts use of block transform sizes to the specified value                                                 |
 | **NoiseNormStrength**            |  --noise-norm-strength      | [0-4]                          | 1           | Selectively boost AC coefficients to improve fine detail retention in certain circumstances                   |
 | **AltSSIMTuning**                | --alt-ssim-tuning           | [0-1]                          | 0           | Enables the usage of VQ optimizations and an alternative SSIM calculation pathway with fixed-reference (unbounded) per-block lambda scaling (Only operates with tune 2) |
@@ -627,7 +627,7 @@ This parameter allows advanced users to switch between four levels of quantizer 
 
 ### `--adaptive-film-grain [0,1]`
 When enabled, the `--adaptive-film-grain` parameter adaptively varies the film grain blocksize based on the resolution of the input video. This often greatly improves the consistency of film grain in the output video, reducing grain patterns.
-Adaptive film grain is enabled by default.
+Adaptive film grain is disabled by default.
 
 ### `--tf-strength [0-4]`
 `--tf-strength` is a parameter that allows users to configure the strength of temporal filtering on alternate reference frames, with an offset for keyframes if using Tune 0 (VQ). Based on the material, this can be perceptually salient.

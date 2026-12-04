@@ -1371,7 +1371,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->sframe_posi.sframe_qp_offsets     = NULL;
     config_ptr->sframe_qp                         = 0;
     config_ptr->sframe_qp_offset                  = 0;
-    config_ptr->adaptive_film_grain               = true;
+    config_ptr->adaptive_film_grain               = false;
     config_ptr->max_tx_size                       = 64;
     config_ptr->extended_crf_qindex_offset        = 0;
     config_ptr->ac_bias                           = 1.0;
