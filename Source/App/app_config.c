@@ -1,4 +1,4 @@
-﻿/*
+/*
 * Copyright(c) 2019 Intel Corporation
 *
 * This source code is subject to the terms of the BSD 3-Clause Clear License and
@@ -94,6 +94,14 @@
 #define LEVEL_TOKEN "--level"
 #define FILM_GRAIN_TOKEN "--film-grain"
 #define FILM_GRAIN_DENOISE_APPLY_TOKEN "--film-grain-denoise"
+#define MC_DENOISE_TOKEN "--mc-denoise"
+#define MC_DENOISE_TR_TOKEN "--mc-denoise-tr"
+#define MC_DENOISE_THSAD_TOKEN "--mc-denoise-thsad"
+#define MC_DENOISE_BLKSIZE_TOKEN "--mc-denoise-blksize"
+#define MC_DENOISE_PREFILTER_TOKEN "--mc-denoise-prefilter"
+#define MC_DENOISE_LIMIT_TOKEN "--mc-denoise-limit"
+#define MC_DENOISE_CHAIN_TOKEN "--mc-denoise-chain"
+#define MC_DENOISE_COMP_SHARP_TOKEN "--mc-denoise-comp-sharp"
 #define NOISE_TOKEN "--noise"
 #define NOISE_CHROMA_TOKEN "--noise-chroma"
 #define PHOTON_NOISE_TOKEN "--photon-noise"
@@ -1197,6 +1205,33 @@ ConfigDescription config_entry_specific[] = {
      "grain size]"},
 
 #endif
+    {MC_DENOISE_TOKEN,
+     "Motion-compensated temporal denoising of the input picture (runs before encoding), default is 0 [0: off, "
+     "1: on]"},
+
+    {MC_DENOISE_TR_TOKEN, "Temporal radius of the motion-compensated denoiser, default is 1 [1-25]"},
+
+    {MC_DENOISE_THSAD_TOKEN,
+     "Denoiser SAD threshold (8x8 block at 8-bit depth); raise for noisier content, default is 400 [0-10000]"},
+
+    {MC_DENOISE_BLKSIZE_TOKEN,
+     "Motion-compensated denoiser analysis block size, default is 16 [4, 8, 16, 32, 64, 128]"},
+
+    {MC_DENOISE_PREFILTER_TOKEN,
+     "Spatial prefilter guiding the motion-compensated denoiser motion search, default is 1 [0: prefilter_to_full_range, "
+     "1: dfttest]"},
+
+    {MC_DENOISE_LIMIT_TOKEN,
+     "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (8-bit scale, vs-jetpack/"
+     "MVUtensils), default is 255.0 [0.0-255.0; 255.0/0.0: unlimited]"},
+
+    {MC_DENOISE_CHAIN_TOKEN,
+     "Stage-chain pipeline string for motion-compensated denoising "
+     "(pre=, search=, comp=, super, super_comp, analyse, recalc, degrain)"},
+
+    {MC_DENOISE_COMP_SHARP_TOKEN,
+     "CAS sharpness applied to the compensation reference super clip, default is 0.0 [0.0-1.0]"},
+
     // --- start: SUPER-RESOLUTION SUPPORT
     {SUPERRES_MODE_INPUT,
      "Enable super-resolution mode, refer to the super-resolution section in the user guide, "
@@ -1482,6 +1517,16 @@ ConfigEntry config_entry[] = {
     {NOISE_CHROMA_FROM_LUMA_TOKEN, "NoiseChromaFromLuma", set_cfg_generic_token},
     {NOISE_SIZE_TOKEN, "NoiseSize", set_cfg_generic_token},
 #endif
+
+    {MC_DENOISE_TOKEN, "McDenoise", set_cfg_generic_token},
+    {MC_DENOISE_TR_TOKEN, "McDenoiseTr", set_cfg_generic_token},
+    {MC_DENOISE_THSAD_TOKEN, "McDenoiseThsad", set_cfg_generic_token},
+    {MC_DENOISE_BLKSIZE_TOKEN, "McDenoiseBlksize", set_cfg_generic_token},
+    {MC_DENOISE_PREFILTER_TOKEN, "McDenoisePrefilter", set_cfg_generic_token},
+    {MC_DENOISE_LIMIT_TOKEN, "McDenoiseLimit", set_cfg_generic_token},
+    {MC_DENOISE_CHAIN_TOKEN, "McDenoiseChain", set_cfg_generic_token},
+    {MC_DENOISE_COMP_SHARP_TOKEN, "McDenoiseCompSharp", set_cfg_generic_token},
+
 #ifdef LIBHDR10PLUS_RS_FOUND
     {HDR10PLUS_JSON_TOKEN, "Hdr10PlusJson", set_cfg_hdr10plus_json},
 #endif
@@ -1736,6 +1781,9 @@ void svt_config_dtor(EbConfig* app_cfg) {
     free(app_cfg->config.fgs_seeds);
     app_cfg->config.fgs_seeds      = NULL;
     app_cfg->config.fgs_seed_count = 0;
+
+    free(app_cfg->config.mc_denoise_chain);
+    app_cfg->config.mc_denoise_chain = NULL;
 
     for (size_t i = 0; i < app_cfg->forced_keyframes.count; ++i) {
         free(app_cfg->forced_keyframes.specifiers[i]);

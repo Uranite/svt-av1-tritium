@@ -57,6 +57,8 @@
 #include "definitions.h"
 #include "metadata_handle.h"
 #include "grainSynthesis.h"
+#include "mc_denoise_chain.h"
+#include "mc_denoise_glue.h"
 #include "noise_generation.h"
 #include "photon_noise.h"
 
@@ -402,15 +404,31 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
     uint32_t      mg_size = 1 << scs->static_config.hierarchical_levels;
     const uint8_t overlay = scs->static_config.enable_overlays ? 1 : 0;
 
-    /*To accomodate FFMPEG EOS, 1 frame delay is needed in Resource coordination for RA (for the low delay mode, buffering for receiving EOS does not happen).
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+    const bool mcd_holds = (scs->static_config.mc_denoise && !is_low_delay && !scs->static_config.avif);
+#else
+    const bool mcd_holds = false;
+#endif
+    /*To accomodate FFMPEG EOS, 1 frame delay is needed in Resource coordination for RA (and ALL_INTRA when mc-denoise holds).
       Note that we have the option to not add 1 frame delay of Resource Coordination. In this case we have wait for first I frame
       to be released back to be able to start first base(16). Anyway poc16 needs to wait for poc0 to finish.*/
-    const uint8_t eos_delay = is_low_delay || scs->allintra ? 0 : 1;
+    const uint8_t eos_delay = is_low_delay || (scs->allintra && !mcd_holds) ? 0 : 1;
 
-    //Minimum input pictures needed in the pipeline
+    // Minimum input pictures needed in the pipeline
     uint16_t lad_mg_pictures = (1 + mg_size + overlay) *
-        scs->lad_mg; //Unit= 1(provision for a potential delayI) + prediction struct + potential overlay        return_ppcs = (1 + mg_size) * (scs->lad_mg + 1)  + scs->scd_delay + eos_delay;
-    uint32_t return_ppcs = (1 + mg_size) * (scs->lad_mg + 1) + scs->scd_delay + eos_delay;
+        scs->lad_mg; //Unit= 1(provision for a potential delayI) + prediction struct + potential overlay
+    uint32_t mcd_hold = 0;
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+    if (mcd_holds) {
+        McdPipelineConfig mcd_pipe;
+        if (svt_mcd_pipeline_resolve(&scs->static_config, &mcd_pipe, NULL, 0) == EB_ErrorNone) {
+            mcd_hold = mcd_pipe.degrain.tr;
+        } else {
+            mcd_hold = scs->static_config.mc_denoise_tr ? scs->static_config.mc_denoise_tr : 1u;
+        }
+    }
+#endif
+    uint32_t return_ppcs = (1 + mg_size) * (scs->lad_mg + 1) + scs->scd_delay + eos_delay + mcd_hold;
     //scs->input_buffer_fifo_init_count = return_ppcs;
 
     min_input = return_ppcs;
@@ -444,12 +462,12 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
     //PA REF
     const uint16_t num_pa_ref_from_cur_mg =
         mg_size; //ref+nref; nRef PA buffers are processed in PicAnalysis and used in TF
-    min_paref = num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay + dpb_frames;
+    min_paref = num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay + dpb_frames + mcd_hold;
 
     if (scs->static_config.enable_overlays) {
         // Need an extra PA ref buffer for each overlay picture. Overlay pics use the same DPB as
         // regular pics, so no need to allocate an extra dpb_frames buffers for the ref pics
-        min_paref += num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay;
+        min_paref += num_pa_ref_from_cur_mg + lad_mg_pictures + scs->scd_delay + eos_delay + mcd_hold;
     }
     //Overlays
     // Each input pic will assign a ppcs and for each potential overlay, will assign a buffer to store the unfiltered input picture
@@ -511,7 +529,7 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
     }
 
     max_input  = min_input + (1 + mg_size) * n_extra_mg;
-    max_parent = max_input;
+    max_parent = MAX(max_input, min_parent);
     max_child  = (mg_size / 2) * (n_extra_mg + 1);
     max_child  = MAX(max_child, 1); //have at least one child for mg_size<2
     // In low delay mode, will only have one picture at a time to process
@@ -741,7 +759,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->cdef_process_init_count = 1);
         scs->total_process_init_count += (scs->rest_process_init_count = 1);
     } else if (lp <= PARALLEL_LEVEL_2) {
-        const uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0 ? 16 : 1;
+        const uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0
+            ? 16
+            : (scs->static_config.mc_denoise ? 4 : 1);
         scs->total_process_init_count += (scs->source_based_operations_process_init_count = 1);
         scs->total_process_init_count += (scs->picture_analysis_process_init_count = clamp(
                                               pa_processes, 1, max_pa_proc));
@@ -758,7 +778,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->cdef_process_init_count = clamp(6, 1, max_cdef_proc));
         scs->total_process_init_count += (scs->rest_process_init_count = clamp(1, 1, max_rest_proc));
     } else if (lp <= PARALLEL_LEVEL_3) {
-        const uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0 ? 16 : 1;
+        const uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0
+            ? 16
+            : (scs->static_config.mc_denoise ? 6 : 1);
         scs->total_process_init_count += (scs->source_based_operations_process_init_count = 1);
         scs->total_process_init_count += (scs->picture_analysis_process_init_count = clamp(
                                               pa_processes, 1, max_pa_proc));
@@ -775,7 +797,9 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         scs->total_process_init_count += (scs->cdef_process_init_count = clamp(6, 1, max_cdef_proc));
         scs->total_process_init_count += (scs->rest_process_init_count = clamp(2, 1, max_rest_proc));
     } else if (lp <= PARALLEL_LEVEL_5 || scs->input_resolution <= INPUT_SIZE_1080p_RANGE) {
-        uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0 ? 20 : 4;
+        uint8_t pa_processes = scs->static_config.film_grain_denoise_strength > 0
+            ? 20
+            : (scs->static_config.mc_denoise ? 8 : 4);
         if (scs->static_config.pass == ENC_FIRST_PASS) {
             pa_processes = lp <= PARALLEL_LEVEL_5 ? 12 : 20;
         }
@@ -798,7 +822,7 @@ static EbErrorType load_default_buffer_configuration_settings(SequenceControlSet
         const uint8_t pa_processes = (scs->static_config.pass == ENC_FIRST_PASS ||
                                       scs->static_config.film_grain_denoise_strength > 0)
             ? 20
-            : 16;
+            : (scs->static_config.mc_denoise ? 12 : 16);
         scs->total_process_init_count += (scs->source_based_operations_process_init_count = 1);
         scs->total_process_init_count += (scs->picture_analysis_process_init_count = clamp(
                                               pa_processes, 1, max_pa_proc));
@@ -1441,6 +1465,15 @@ EB_API EbErrorType svt_av1_enc_init(EbComponentType* svt_enc_component) {
     svt_aom_setup_common_rtcd_internal(scs->static_config.use_cpu_flags);
     svt_aom_setup_rtcd_internal(scs->static_config.use_cpu_flags);
     svt_run_once(&global_tables_once, init_global_tables);
+
+    // state lives on shared EncodeContext: SCS is struct-copied; freed by encode_context_dctor
+    if (scs->static_config.mc_denoise) {
+        return_error = svt_mcd_state_create(&enc_handle_ptr->scs_instance->enc_ctx->mcd_state, &scs->static_config);
+        if (return_error != EB_ErrorNone) {
+            SVT_ERROR("Failed to initialize the motion-compensated denoiser state\n");
+            return return_error;
+        }
+    }
 
     // Per-instance block geometry table allocation
     EB_MALLOC_ARRAY(scs->blk_geom_mds, scs->max_block_cnt);
@@ -4257,6 +4290,18 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
         scs->static_config.film_grain_denoise_strength = 0;
     }
 #endif
+#if CONFIG_ENABLE_FILM_GRAIN
+    if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength == -1) {
+        SVT_INFO(
+            "mc-denoise with automatic film grain: grain is estimated from the original (pre-denoise) "
+            "pixels, and mc-denoise replaces the film grain denoise pass.\n");
+        if (scs->static_config.film_grain_denoise_apply) {
+            SVT_WARN(
+                "--film-grain-denoise is ignored with --mc-denoise: the picture being encoded is already "
+                "denoised by mc-denoise.\n");
+        }
+    }
+#endif
 
     // no future minigop is used for lowdelay prediction structure
     if (allintra || scs->static_config.pred_structure == LOW_DELAY) {
@@ -4806,10 +4851,30 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.fgs_table                  = config_struct->fgs_table;
     scs->static_config.photon_noise_iso           = config_struct->photon_noise_iso;
     scs->static_config.enable_photon_noise_chroma = config_struct->enable_photon_noise_chroma;
-    scs->static_config.noise_strength         = config_struct->noise_strength;
-    scs->static_config.noise_strength_chroma  = config_struct->noise_strength_chroma;
-    scs->static_config.noise_chroma_from_luma = config_struct->noise_chroma_from_luma;
-    scs->static_config.noise_size             = config_struct->noise_size;
+    scs->static_config.noise_strength             = config_struct->noise_strength;
+    scs->static_config.noise_strength_chroma      = config_struct->noise_strength_chroma;
+    scs->static_config.noise_chroma_from_luma     = config_struct->noise_chroma_from_luma;
+    scs->static_config.noise_size                 = config_struct->noise_size;
+
+    scs->static_config.mc_denoise           = config_struct->mc_denoise;
+    scs->static_config.mc_denoise_tr        = config_struct->mc_denoise_tr;
+    scs->static_config.mc_denoise_thsad     = config_struct->mc_denoise_thsad;
+    scs->static_config.mc_denoise_blksize   = config_struct->mc_denoise_blksize;
+    scs->static_config.mc_denoise_prefilter = config_struct->mc_denoise_prefilter;
+    scs->static_config.mc_denoise_limit      = config_struct->mc_denoise_limit;
+    scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
+    if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
+        SVT_WARN(
+            "Both mc-denoise and film-grain denoising are enabled. The motion-compensated denoiser runs first, and "
+            "the film grain estimation then works on already denoised pixels, which degrades the grain estimate. "
+            "Use --film-grain -1 (automatic) instead: it estimates grain from the original pixels and lets "
+            "mc-denoise serve as the denoise pass.\n");
+    }
+    if (scs->static_config.mc_denoise && scs->static_config.enable_overlays) {
+        SVT_WARN(
+            "mc-denoise with overlays enabled: the coded overlay pictures are not denoised (only the base layer is), "
+            "so denoised and un-denoised frames will alternate in the output.\n");
+    }
 
     // MD Parameters
     scs->enable_hbd_mode_decision = SVT_EFFECTIVE_BIT_DEPTH(config_struct->encoder_bit_depth) > 8 ? DEFAULT : 0;
@@ -5397,6 +5462,14 @@ EB_API EbErrorType svt_av1_enc_set_parameter(EbComponentType*          svt_enc_c
     EB_FREE_ARRAY(scs->static_config.fgs_seeds);
     scs->static_config.fgs_seeds      = fgs_seeds;
     scs->static_config.fgs_seed_count = config_struct->fgs_seed_count;
+    char* mcd_chain                   = NULL;
+    if (config_struct->mc_denoise_chain && config_struct->mc_denoise_chain[0] != '\0') {
+        size_t clen = strlen(config_struct->mc_denoise_chain) + 1;
+        EB_MALLOC_ARRAY(mcd_chain, clen);
+        memcpy(mcd_chain, config_struct->mc_denoise_chain, clen);
+    }
+    EB_FREE_ARRAY(scs->static_config.mc_denoise_chain);
+    scs->static_config.mc_denoise_chain = mcd_chain;
     copy_api_from_app(scs, config_struct);
 
     EbErrorType return_error = svt_av1_verify_settings(scs);

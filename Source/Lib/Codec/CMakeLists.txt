@@ -316,6 +316,7 @@ set(all_files
 
 if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
+        mc_denoise.c
         mc_denoise.h
         mc_denoise_cas.c
         mc_denoise_cas.h

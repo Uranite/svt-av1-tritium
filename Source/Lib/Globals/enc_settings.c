@@ -27,6 +27,9 @@
 #include "enc_settings.h"
 #include "entropy_coding.h"
 #include "film_grain_seeds.h"
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+#include "mc_denoise_chain.h"
+#endif
 
 #include "svt_log.h"
 #include "utility.h"
@@ -969,6 +972,69 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
         return_error = EB_ErrorBadParameter;
     }
 
+    if (config->mc_denoise) {
+#if !CONFIG_ENABLE_GPL_MVUTENSILS
+        SVT_ERROR("mc-denoise is disabled in this BSD-clean build; rebuild with -DENABLE_GPL_MVUTENSILS=ON\n");
+        return_error = EB_ErrorBadParameter;
+#else
+        if (config->mc_denoise != 1) {
+            SVT_ERROR("The mc-denoise signal can only have a value of 0 or 1\n");
+            return_error = EB_ErrorBadParameter;
+        }
+        if (config->mc_denoise_tr < 1 || config->mc_denoise_tr > MCD_MAX_TR) {
+            SVT_ERROR("The mc-denoise temporal radius is only supported for values in [1,%d]\n", MCD_MAX_TR);
+            return_error = EB_ErrorBadParameter;
+        }
+        if (config->mc_denoise_blksize != 4 && config->mc_denoise_blksize != 8 && config->mc_denoise_blksize != 16 &&
+            config->mc_denoise_blksize != 32 && config->mc_denoise_blksize != 64 && config->mc_denoise_blksize != 128) {
+            SVT_ERROR("The mc-denoise block size is only supported for values of 4, 8, 16, 32, 64 or 128\n");
+            return_error = EB_ErrorBadParameter;
+        }
+        if (config->mc_denoise_prefilter != 0 && config->mc_denoise_prefilter != 1) {
+            SVT_ERROR("The mc-denoise prefilter signal can only have a value of 0 or 1\n");
+            return_error = EB_ErrorBadParameter;
+        }
+        if (config->mc_denoise_thsad > 10000) {
+            SVT_WARN("mc-denoise-thsad %u is unusually large; the supported range is [0,10000]\n",
+                     config->mc_denoise_thsad);
+        }
+        if (!isfinite(config->mc_denoise_limit) || config->mc_denoise_limit < 0.0f ||
+            config->mc_denoise_limit > 255.0f) {
+            SVT_ERROR("The mc-denoise pixel delta limit is only supported for values in [0.0,255.0]\n");
+            return_error = EB_ErrorBadParameter;
+        }
+        {
+            McdPipelineConfig pipe;
+            char              errbuf[256];
+            errbuf[0] = '\0';
+            if (svt_mcd_pipeline_resolve(config, &pipe, errbuf, sizeof(errbuf)) != EB_ErrorNone) {
+                SVT_ERROR("Invalid mc-denoise configuration: %s\n", errbuf[0] ? errbuf : "bad parameter");
+                return_error = EB_ErrorBadParameter;
+            } else {
+                const uint32_t x_ss =
+                    (config->encoder_color_format == EB_YUV420 || config->encoder_color_format == EB_YUV422) ? 1u : 0u;
+                const uint32_t y_ss = (config->encoder_color_format == EB_YUV420) ? 1u : 0u;
+                if (svt_mcd_pipeline_validate_format(&pipe, x_ss, y_ss, errbuf, sizeof(errbuf)) != EB_ErrorNone) {
+                    SVT_ERROR("Invalid mc-denoise configuration: %s\n", errbuf[0] ? errbuf : "bad parameter");
+                    return_error = EB_ErrorBadParameter;
+                }
+            }
+            if (config->mc_denoise_chain && config->mc_denoise_chain[0] != '\0' &&
+                (config->mc_denoise_tr != 1 || config->mc_denoise_thsad != 400 || config->mc_denoise_blksize != 16 ||
+                 config->mc_denoise_prefilter != 1 || fabsf(config->mc_denoise_limit - 255.0f) > 1e-4f)) {
+                SVT_WARN(
+                    "mc-denoise-chain overrides flat mc-denoise-tr / mc-denoise-thsad / mc-denoise-blksize / "
+                    "mc-denoise-prefilter / mc-denoise-limit flags.\n");
+            }
+        }
+        if (config->enc_mode > 6) {
+            SVT_WARN(
+                "It is recommended to not use the motion-compensated denoiser for presets greater than 6 as it "
+                "produces a significant compute overhead.\n");
+        }
+#endif
+    }
+
     if (config->noise_strength > 200) {
         SVT_ERROR("Noise strength value should be in the range [0 - 200]\n");
         return_error = EB_ErrorBadParameter;
@@ -1281,6 +1347,16 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->noise_size                  = -1;
     config_ptr->photon_noise_iso            = 0;
     config_ptr->enable_photon_noise_chroma  = 0;
+
+    // defaults match vs-jetpack mc_degrain + Prefilter.DFTTEST
+    config_ptr->mc_denoise            = 0;
+    config_ptr->mc_denoise_tr         = 1;
+    config_ptr->mc_denoise_thsad      = 400;
+    config_ptr->mc_denoise_blksize    = 16;
+    config_ptr->mc_denoise_prefilter  = 1;
+    config_ptr->mc_denoise_limit      = 255.0f;
+    config_ptr->mc_denoise_chain      = NULL;
+    config_ptr->mc_denoise_comp_sharp = 0.0f;
 
     // CPU Flags
     config_ptr->use_cpu_flags = EB_CPU_FLAGS_ALL;
@@ -1686,6 +1762,21 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                      1,
                      config->photon_noise_iso,
                      config->enable_photon_noise_chroma ? "on" : "off");
+        }
+        if (config->mc_denoise) {
+            SVT_INFO("SVT [config]: mc denoise / tr / thsad / blksize / prefilter / limit \t: %d / %d / %d / %d / "
+                     "%d / %.2f\n",
+                     config->mc_denoise,
+                     config->mc_denoise_tr,
+                     config->mc_denoise_thsad,
+                     config->mc_denoise_blksize,
+                     config->mc_denoise_prefilter,
+                     config->mc_denoise_limit);
+            if (config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
+                SVT_INFO("SVT [config]: mc denoise comp-sharp / chain \t\t\t\t: %.2f / %s\n",
+                         config->mc_denoise_comp_sharp,
+                         config->mc_denoise_chain ? config->mc_denoise_chain : "(none)");
+            }
         }
         SVT_INFO("SVT [config]: sharpness / luminance-based QP bias \t\t\t\t: %d / %d\n",
                  config->sharpness,
@@ -2761,6 +2852,36 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         return EB_ErrorNone;
     }
 
+    if (!strcmp(name, "mc-denoise-chain")) {
+        size_t len = strlen(value) + 1;
+        char*  dup = (char*)malloc(len);
+        if (!dup) {
+            return EB_ErrorInsufficientResources;
+        }
+        memcpy(dup, value, len);
+        free(config_struct->mc_denoise_chain);
+        config_struct->mc_denoise_chain = dup;
+        return EB_ErrorNone;
+    }
+
+    if (!strcmp(name, "mc-denoise-limit")) {
+        double limit = 0.0;
+        if (str_to_double(value, &limit, NULL) != EB_ErrorNone || !(limit >= 0.0 && limit <= 255.0)) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_limit = (float)limit;
+        return EB_ErrorNone;
+    }
+
+    if (!strcmp(name, "mc-denoise-comp-sharp")) {
+        double sharp = 0.0;
+        if (str_to_double(value, &sharp, NULL) != EB_ErrorNone || !(sharp >= 0.0 && sharp <= 1.0)) {
+            return EB_ErrorBadParameter;
+        }
+        config_struct->mc_denoise_comp_sharp = (float)sharp;
+        return EB_ErrorNone;
+    }
+
     if (!strcmp(name, "keyint")) {
         return str_to_keyint(value, &config_struct->intra_period_length, &config_struct->multiply_keyint);
     }
@@ -2939,6 +3060,11 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         {"height", &config_struct->source_height},
         {"q", &config_struct->qp},
         {"qp", &config_struct->qp},
+        {"mc-denoise", &config_struct->mc_denoise},
+        {"mc-denoise-tr", &config_struct->mc_denoise_tr},
+        {"mc-denoise-thsad", &config_struct->mc_denoise_thsad},
+        {"mc-denoise-blksize", &config_struct->mc_denoise_blksize},
+        {"mc-denoise-prefilter", &config_struct->mc_denoise_prefilter},
         {"hierarchical-levels", &config_struct->hierarchical_levels},
         {"tier", &config_struct->tier},
         {"level", &config_struct->level},
