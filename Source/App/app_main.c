@@ -83,11 +83,11 @@ typedef struct EncContext {
     int32_t    total_frames;
 } EncContext;
 
-#if !HAVE_FFMS2
-//initilize memory mapped file handler
+//initialize memory mapped file handler
 static void init_memory_file_map(EbConfig* app_cfg) {
     if (app_cfg->mmap.allow) {
-        app_cfg->mmap.enable = app_cfg->buffered_input == -1 && !app_cfg->input_file_is_fifo;
+        app_cfg->mmap.enable =
+            app_cfg->buffered_input == -1 && !app_cfg->input_file_is_fifo && !app_cfg->use_ffms2 && app_cfg->input_file;
     }
 
     if (!app_cfg->mmap.enable) {
@@ -126,14 +126,13 @@ static void init_memory_file_map(EbConfig* app_cfg) {
 }
 
 static void deinit_memory_file_map(EbConfig* app_cfg) {
-    if (!app_cfg->mmap.enable) {
+    if (!app_cfg || !app_cfg->mmap.enable) {
         return;
     }
 #ifdef _WIN32
     CloseHandle(app_cfg->mmap.map_handle);
 #endif
 }
-#endif
 
 static int compar_uint64(const void* a, const void* b) {
     const uint64_t x = *(const uint64_t*)a;
@@ -204,9 +203,7 @@ static EbErrorType enc_context_ctor(EncApp* enc_app, EncContext* enc_context, in
             qsort(
                 forced_keyframes->frames, forced_keyframes->count, sizeof(forced_keyframes->frames[0]), compar_uint64);
         }
-#if !HAVE_FFMS2
         init_memory_file_map(app_cfg);
-#endif
         init_reader(app_cfg);
 
         app_svt_av1_get_time(&app_cfg->performance_context.lib_start_time[0],
@@ -228,9 +225,7 @@ static EbErrorType enc_context_ctor(EncApp* enc_app, EncContext* enc_context, in
 
 static void enc_context_dctor(EncContext* enc_context) {
     // DeInit Encoder
-#if !HAVE_FFMS2
     deinit_memory_file_map(enc_context->channel.app_cfg);
-#endif
     enc_channel_dctor(&enc_context->channel);
 
     for (uint32_t warning_id = 0; warning_id < MAX_NUM_TOKENS; warning_id++) {
