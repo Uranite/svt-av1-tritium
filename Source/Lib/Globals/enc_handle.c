@@ -4866,11 +4866,6 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
             "Use --film-grain -1 (automatic) instead: it estimates grain from the original pixels and lets "
             "mc-denoise serve as the denoise pass.\n");
     }
-    if (scs->static_config.mc_denoise && scs->static_config.enable_overlays) {
-        SVT_WARN(
-            "mc-denoise with overlays enabled: the coded overlay pictures are not denoised (only the base layer is), "
-            "so denoised and un-denoised frames will alternate in the output.\n");
-    }
 
     // MD Parameters
     scs->enable_hbd_mode_decision = SVT_EFFECTIVE_BIT_DEPTH(config_struct->encoder_bit_depth) > 8 ? DEFAULT : 0;
