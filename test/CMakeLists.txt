@@ -83,6 +83,19 @@ set(arch_neutral_files
     ../third_party/aom_dsp/src/bitreader.c
     ../third_party/aom_dsp/src/entdec.c)
 
+if(ENABLE_GPL_MVUTENSILS)
+  list(APPEND arch_neutral_files
+      McDenoiseCasTest.cc
+      McDenoiseArchTest.cc
+      McDenoiseChainTest.cc
+      McDenoiseDfttestTest.cc
+      McDenoiseDegrainTest.cc
+      McDenoiseMeTest.cc
+      McDenoisePelRangeTest.cc
+      McDenoiseSceneChangeTest.cc
+      McDenoiseTbilateralTest.cc)
+endif()
+
 set(multi_arch_files
     AdaptiveScanTest.cc
     BlockErrorTest.cc
