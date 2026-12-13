@@ -317,14 +317,29 @@ set(all_files
 if(ENABLE_GPL_MVUTENSILS)
     list(APPEND all_files
         mc_denoise.h
+        mc_denoise_cas.c
+        mc_denoise_cas.h
         mc_denoise_chain.h
+        mc_denoise_dfttest.c
+        mc_denoise_dfttest_ctx.h
         mc_denoise_internal.h
         mc_denoise_mem.c
         mc_denoise_mem.h
         mc_denoise_pool.c
         mc_denoise_pool.h
         mc_denoise_simd.h
+        mc_denoise_tbilateral.c
+        mc_denoise_tbilateral.h
     )
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+            set_source_files_properties(mc_denoise_cas.c mc_denoise_tbilateral.c mc_denoise_dfttest.c
+                PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+        else()
+            set_source_files_properties(mc_denoise_cas.c mc_denoise_tbilateral.c mc_denoise_dfttest.c
+                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        endif()
+    endif()
 endif()
 
 add_library(CODEC OBJECT ${all_files})
