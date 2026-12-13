@@ -319,12 +319,16 @@ if(ENABLE_GPL_MVUTENSILS)
         mc_denoise.h
         mc_denoise_cas.c
         mc_denoise_cas.h
+        mc_denoise_chain.c
         mc_denoise_chain.h
+        mc_denoise_degrain.c
         mc_denoise_dfttest.c
         mc_denoise_dfttest_ctx.h
         mc_denoise_internal.h
+        mc_denoise_me.c
         mc_denoise_mem.c
         mc_denoise_mem.h
+        mc_denoise_pel.c
         mc_denoise_pool.c
         mc_denoise_pool.h
         mc_denoise_simd.h
