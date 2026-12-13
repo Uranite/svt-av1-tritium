@@ -503,6 +503,30 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #endif
 
 #if CONFIG_ENABLE_GPL_MVUTENSILS
+    SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
+    SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
+    SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
+    SET_ONLY_C(svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c);
+    SET_ONLY_C(svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c);
+    SET_ONLY_C(svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c);
+    SET_ONLY_C(svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c);
+    SET_ONLY_C(svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c);
+    SET_ONLY_C(svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c);
+    SET_ONLY_C(svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c);
+    SET_ONLY_C(svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c);
+    SET_ONLY_C(svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c);
+    SET_ONLY_C(svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c);
+    SET_ONLY_C(svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c);
+    SET_ONLY_C(svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c);
+    SET_ONLY_C(svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c);
+    SET_ONLY_C(svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c);
+    SET_ONLY_C(svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c);
+    SET_ONLY_C(svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c);
+    SET_ONLY_C(svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c);
+    SET_ONLY_C(svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c);
+    SET_ONLY_C(svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c);
     SET_ONLY_C(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c);
     SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
     SET_ONLY_C(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c);
