@@ -19,13 +19,13 @@
 ### `dfttest` (aliases: `dfttest2`, `dft`)
 | Parameter | Range / Values | Default | Description |
 | --- | --- | --- | --- |
-| `ftype` | `0–4` | `0` | Filter mode (0: Wiener, 1: hard threshold, 2: soft threshold, 3: scaled Wiener, 4: spectral subtraction) |
+| `ftype` | `0–4` | `0` | Filter mode (0: Wiener, 1: hard threshold, 2: constant multiplier `sigma`, 3: power-band multiplier `sigma`/`sigma2`, 4: smooth bandpass multiplier) |
 | `sigma` | `≥ 0` | `8.0` | Noise variance threshold |
 | `sigma2` | `≥ 0` | `8.0` | Secondary noise variance threshold |
 | `pmin` | `≥ 0` | `0.0` | Minimum power spectrum clamp |
 | `pmax` | `≥ 0` | `500.0` | Maximum power spectrum clamp |
 | `sbsize` | `2–64` | `16` | Spatial block size |
-| `sosize` | `0–63` | `12` | Spatial block overlap |
+| `sosize` | `0` to `sbsize-1` | `12` | Spatial block overlap (when `> sbsize/2`, `sbsize % (sbsize - sosize)` must be `0`) |
 | `swin` | `0–11` | `0` | Spatial window type |
 | `sbeta` | `> 0` | `2.5` | Kaiser/Tukey window beta |
 | `zmean` | bool | `1` | Subtract block mean before DFT |
@@ -37,10 +37,10 @@
 ### `tbilateral` (alias: `tbil`)
 | Parameter | Range / Values | Default | Description |
 | --- | --- | --- | --- |
-| `diameter` (`d`), `diameterL`, `diameterC` | odd int | `5` | Kernel diameter (per-plane or luma/chroma) |
-| `sdev`, `sdevL`, `sdevC` | float | `1.4` | Spatial standard deviation |
-| `idev`, `idevL`, `idevC` | float | `7.0` | Intensity standard deviation |
-| `cs`, `csL`, `csC` | float | `1.0` | Center-pixel weight scale |
+| `diameter` (`d`), `diameterL`, `diameterC` | odd `3–31` | `5` | Kernel diameter (per-plane or luma/chroma) |
+| `sdev`, `sdevL`, `sdevC` | `> 0` | `1.4` | Spatial standard deviation |
+| `idev`, `idevL`, `idevC` | `> 0` | `7.0` | Intensity standard deviation |
+| `cs`, `csL`, `csC` | `≥ 0` | `1.0` | Center-pixel weight scale |
 | `d2` | bool | `0` | Use 2nd-derivative weighting |
 | `kernS`, `kernI` | `0–9` | `2` | Spatial and intensity kernel functions |
 | `restype` | `0–3` | `0` | Estimator (0: mean, 1: median, 2: center-weighted median, 3: MLR) |
@@ -55,28 +55,28 @@
 ### `fullrange` (alias: `prefilter_to_full_range`)
 | Parameter | Range / Values | Default | Description |
 | --- | --- | --- | --- |
-| `slope` (1st positional arg) | float | `2.0` | Dark-range slope |
-| `smooth` (2nd positional arg) | float | `0.0625` | Curve smoothing |
+| `slope` (1st positional arg) | `0` to `(1+2*smooth)/smooth` | `2.0` | Dark-range slope |
+| `smooth` (2nd positional arg) | `> 0` | `0.0625` | Curve smoothing |
 
 ## Motion & Degrain Stages
 
-### `super` / `super_comp`
+### `super` / `super_comp` (alias: `supersharp`)
 `super` configures both the search and compensation super clips unless `super_comp` is also specified.
 
 | Parameter | Range / Values | Default | Description |
 | --- | --- | --- | --- |
 | `pel` | `1, 2, 4` | `2` | Subpixel precision |
-| `pad`, `hpad`, `vpad` | `> 0` | `16` | Horizontal/vertical border padding (`pad` sets both) |
+| `pad`, `hpad`, `vpad` | `> 0` | `16` | Horizontal/vertical border padding (`pad` sets both; must align with chroma subsampling) |
 | `onelevel` / `levels` | bool / `≥ 0` | `0` | Build only the finest level (`onelevel=1` / `levels=1`) or full pyramid (`levels=0`) |
 | `sharp` | `0–2` | `2` | Subpel interpolation (0: bilinear, 1: bicubic, 2: Wiener) |
-| `rfilter` | `0–2` | `1` | Pyramid downscale filter |
+| `rfilter` | `0–2` | `1` | Pyramid downscale filter (0: simple 2×2 box, 1: bilinear, 2: cubic) |
 | `chroma` | bool | `1` | Build chroma planes in super clip |
 
-### `analyse`
+### `analyse` (alias: `analyze`)
 | Parameter | Range / Values | Default | Description |
 | --- | --- | --- | --- |
-| `blksize` (`blk`), `blksizev` | `4, 8, 16, 32, 64, 128` | `16` | Analysis block width/height |
-| `overlap` (`ov`), `overlapv` | `≥ 0` | `blksize/2` | Block overlap |
+| `blksize` (`blk`), `blksizev` | valid block pairs | `16×16` | `4×4, 8×4, 8×8, 16×2, 16×8, 16×16, 32×16, 32×32, 64×32, 64×64, 128×64, 128×128` (`16×2` disallows `satd`/`dct`) |
+| `overlap` (`ov`), `overlapv` | `0` to `blksize/2` | `blksize/2` | Block overlap (must align with chroma subsampling) |
 | `levels` | int | `0` | Hierarchical ME levels (`0` = auto) |
 | `search` | `0–5` | `2` | Search algorithm (0: logarithmic, 1: exhaustive, 2: hex2, 3: UMH, 4: horizontal, 5: vertical) |
 | `searchparam` (`sp`) | `≥ 1` | `2` | Search radius / iterations |
@@ -96,11 +96,11 @@
 | `satd` / `dct` | bool / `0–10` | `0` | Use Hadamard SATD cost (nonzero `dct` enables `satd`) |
 | `truemotion` (`tm`) | bool | — | Preset bundle for `mvlambda`, `lsad`, `plevel`, `pnew`, `pzero`, and `globalmv` |
 
-### `recalc` (repeatable, up to 4 passes)
+### `recalc` (alias: `recalculate`; repeatable, up to 4 passes; `recalc(none)`/`recalc(off)` disables)
 | Parameter | Range / Values | Default | Description |
 | --- | --- | --- | --- |
-| `blksize` (`blk`), `blksizev` | `4, 8, 16, 32, 64, 128` | `8` | Refinement block width/height |
-| `overlap` (`ov`), `overlapv` | `≥ 0` | `blksize/2` | Block overlap |
+| `blksize` (`blk`), `blksizev` | valid block pairs (`≤ prev`) | `prev/2` | Same valid pairs as `analyse`; cannot exceed previous stage |
+| `overlap` (`ov`), `overlapv` | `0` to `blksize/2` | `blksize/2` | Block overlap (must align with chroma subsampling) |
 | `thsad` | `≥ 0` | `200` | SAD threshold above which blocks are recalculated |
 | `smooth` | bool | `1` | Interpolate coarse vectors onto finer grid |
 | `search` | `0–5` | `2` | Search algorithm |
