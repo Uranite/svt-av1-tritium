@@ -39,3 +39,10 @@ target_include_directories(
   PRIVATE ${PROJECT_SOURCE_DIR}/Source/Lib/C_DEFAULT/
   PRIVATE ${PROJECT_SOURCE_DIR}/Source/Lib/ASM_NEON/)
 
+if(ENABLE_GPL_MVUTENSILS)
+  target_sources(
+    ASM_NEON_DOTPROD
+    PUBLIC mc_denoise_me_neon_dotprod.c
+    PUBLIC mc_denoise_pel_neon_dotprod.c)
+endif()
+
