@@ -172,6 +172,7 @@ set(all_files
         k_means_template.h
         lambda_rate_tables.h
         mathutils.h
+        mc_denoise_glue.h
         mcomp.c
         mcomp.h
         md_rate_estimation.c
@@ -312,6 +313,19 @@ set(all_files
         warped_motion.c
         warped_motion.h
         )
+
+if(ENABLE_GPL_MVUTENSILS)
+    list(APPEND all_files
+        mc_denoise.h
+        mc_denoise_chain.h
+        mc_denoise_internal.h
+        mc_denoise_mem.c
+        mc_denoise_mem.h
+        mc_denoise_pool.c
+        mc_denoise_pool.h
+        mc_denoise_simd.h
+    )
+endif()
 
 add_library(CODEC OBJECT ${all_files})
 
