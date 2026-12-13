@@ -1614,7 +1614,7 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                                                                : "Unknown profile",
                  tier_to_str(config->tier),
                  level_to_str(config->level));
-        SVT_INFO("SVT [config]: output format \t\t\t\t\t\t: %s\n",
+        SVT_INFO("SVT [config]: output format \t\t\t\t\t\t\t: %s\n",
                  config->output_format == 2       ? "WebM"
                      : config->output_format == 1 ? "OBU"
                                                   : "IVF");
@@ -1727,20 +1727,20 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
         }
 
         if (config->film_grain_denoise_strength == -1) {
-            SVT_INFO("SVT [config]: film grain synth / denoising / level / multiplier \t: %d / %d / auto / %.3g\n",
+            SVT_INFO("SVT [config]: film grain synth / denoising / level / multiplier \t\t: %d / %d / auto / %.3g\n",
                      config->fgs_multiplier != 0,
                      config->film_grain_denoise_apply,
                      config->fgs_multiplier);
         } else if (config->film_grain_denoise_strength != 0) {
             if (config->adaptive_film_grain) {
                 SVT_INFO(
-                    "SVT [config]: film grain synth / denoising / level / adaptive blocksize \t: %d / %d / %d / True\n",
+                    "SVT [config]: film grain synth / denoising / level / adaptive blocksize \t\t: %d / %d / %d / True\n",
                     1,
                     config->film_grain_denoise_apply,
                     config->film_grain_denoise_strength);
             } else {
                 SVT_INFO(
-                    "SVT [config]: film grain synth / denoising / level / adaptive blocksize \t: %d / %d / %d / "
+                    "SVT [config]: film grain synth / denoising / level / adaptive blocksize \t\t: %d / %d / %d / "
                     "False\n",
                     1,
                     config->film_grain_denoise_apply,
@@ -1764,16 +1764,16 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                      config->enable_photon_noise_chroma ? "on" : "off");
         }
         if (config->mc_denoise) {
-            SVT_INFO("SVT [config]: mc denoise / tr / thsad / blksize / prefilter / limit \t: %d / %d / %d / %d / "
-                     "%d / %.2f\n",
+            SVT_INFO("SVT [config]: mc denoise / tr / thsad \t\t\t\t\t: %d / %d / %d\n",
                      config->mc_denoise,
                      config->mc_denoise_tr,
-                     config->mc_denoise_thsad,
+                     config->mc_denoise_thsad);
+            SVT_INFO("SVT [config]: mc denoise blksize / prefilter / limit \t\t\t: %d / %d / %.2f\n",
                      config->mc_denoise_blksize,
                      config->mc_denoise_prefilter,
                      config->mc_denoise_limit);
             if (config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
-                SVT_INFO("SVT [config]: mc denoise comp-sharp / chain \t\t\t\t: %.2f / %s\n",
+                SVT_INFO("SVT [config]: mc denoise comp-sharp / chain \t\t\t\t\t: %.2f / %s\n",
                          config->mc_denoise_comp_sharp,
                          config->mc_denoise_chain ? config->mc_denoise_chain : "(none)");
             }
