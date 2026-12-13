@@ -3394,6 +3394,60 @@ void svt_aom_hadamard_4x4_sse2(const int16_t *src_diff, ptrdiff_t src_stride, in
 void svt_aom_highbd_hadamard_8x8_avx2(const int16_t *src_diff, ptrdiff_t src_stride, int32_t *coeff);
 void svt_aom_highbd_hadamard_8x8_sse4_1(const int16_t *src_diff, ptrdiff_t src_stride, int32_t *coeff);
 #endif
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+#define SVT_MCD_DECL_FULL_TIER(tier) \
+    uint64_t svt_mcd_simd_sad_u8u8_##tier(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound); \
+    uint64_t svt_mcd_simd_sad_u16u16_##tier(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound); \
+    uint64_t svt_mcd_simd_sad_u8u16_##tier(const uint8_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound); \
+    uint64_t svt_mcd_simd_sad_u16u8_##tier(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound); \
+    uint64_t svt_mcd_simd_satd_u8u8_##tier(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound); \
+    uint64_t svt_mcd_simd_satd_u16u16_##tier(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound); \
+    void svt_mcd_simd_halfpel_h_u8_##tier(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval); \
+    void svt_mcd_simd_halfpel_v_u8_##tier(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval); \
+    void svt_mcd_simd_halfpel_h_u16_##tier(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint16_t* dst, uint32_t dstride, uint32_t maxval); \
+    void svt_mcd_simd_halfpel_v_u16_##tier(const uint16_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint16_t* dst, uint32_t dstride, uint32_t maxval); \
+    void svt_mcd_simd_reduce_row_u8_##tier(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp); \
+    void svt_mcd_simd_reduce_row_u16_##tier(const uint16_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint16_t* dst, uint16_t* tmp); \
+    void svt_mcd_simd_pel_refine_u8_##tier(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode); \
+    void svt_mcd_simd_pel_refine_u16_##tier(const uint16_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint16_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode); \
+    void svt_mcd_simd_pel_quarters_u8_##tier(uint8_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th); \
+    void svt_mcd_simd_pel_quarters_u16_##tier(uint16_t* const p[16], uint32_t stride, uint32_t tw, uint32_t th); \
+    void svt_mcd_simd_fetch_u8_row_##tier(const uint8_t* row, uint16_t* dst, uint32_t w); \
+    void svt_mcd_simd_degrain_blk_u8_##tier(uint8_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride, const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh); \
+    void svt_mcd_simd_degrain_blk_u16_##tier(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride, const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh); \
+    void svt_mcd_simd_overlap_add_u8_##tier(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride, const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh); \
+    void svt_mcd_simd_overlap_add_u16_##tier(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride, const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh); \
+    void svt_mcd_simd_to_pixels_u8_##tier(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax, int32_t lim); \
+    void svt_mcd_simd_to_pixels_u16_##tier(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax, int32_t lim); \
+    int svt_mcd_simd_mask_merge_##tier(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range, uint32_t chroma_loc); \
+    int svt_mcd_simd_dfttest_plane_with_ctx_##tier(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth); \
+    void svt_mcd_simd_dfttest_band_##tier(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf); \
+    void svt_mcd_simd_cas_row_u8_##tier(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak); \
+    void svt_mcd_simd_cas_row_u16_##tier(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak); \
+    void svt_mcd_simd_tbil_mean_row_u8_##tier(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center, bool d2); \
+    void svt_mcd_simd_tbil_mean_row_u16_##tier(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center, bool d2); \
+    void svt_mcd_simd_tbil_med3_row_u8_##tier(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw, double cw_weight); \
+    void svt_mcd_simd_tbil_med3_row_u16_##tier(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride, uint32_t width, const double* spatial_w, const double* diff_w_center, bool d2, bool cw, double cw_weight); \
+    void svt_mcd_simd_tbil_med_row_u8_##tier(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist); \
+    void svt_mcd_simd_tbil_med_row_u16_##tier(const uint16_t* src_top, const uint16_t* src_cur, uint16_t* dst, uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center, bool d2, bool cw, double cw_weight, int32_t pixel_max, double* hist);
+
+SVT_MCD_DECL_FULL_TIER(sse2)
+SVT_MCD_DECL_FULL_TIER(sse4_1)
+SVT_MCD_DECL_FULL_TIER(avx2)
+SVT_MCD_DECL_FULL_TIER(avx512)
+uint64_t svt_mcd_simd_satd_u8u8_ssse3(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u16u16_ssse3(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u10u10_sse2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u10u10_ssse3(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u10u10_sse4_1(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u10u10_avx2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+uint64_t svt_mcd_simd_satd_u10u10_avx512(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
+void svt_mcd_simd_reduce_row_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
+void svt_mcd_simd_pel_refine_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode);
+void svt_mcd_simd_halfpel_h_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);
+void svt_mcd_simd_halfpel_v_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);
+#undef SVT_MCD_DECL_FULL_TIER
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 #endif
 
 #if defined(SVT_COMMON_DSP_RTCD_DEVIRT_H) && CONFIG_ARM_NEON_IS_GUARANTEED && !defined(RTCD_C)

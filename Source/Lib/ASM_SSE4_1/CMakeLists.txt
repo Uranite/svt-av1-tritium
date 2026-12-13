@@ -68,4 +68,23 @@ set(all_files
     daala_dist_sse4.c
     )
 
+if(ENABLE_GPL_MVUTENSILS)
+    list(APPEND all_files
+        mc_denoise_simd_sse4_1.c
+        mc_denoise_cas_sse4_1.c
+        mc_denoise_degrain_sse4_1.c
+        mc_denoise_dfttest_sse4_1.c
+        mc_denoise_me_sse4_1.c
+        mc_denoise_pel_sse4_1.c
+        mc_denoise_tbilateral_sse4_1.c
+    )
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+            set_source_files_properties(mc_denoise_cas_sse4_1.c mc_denoise_dfttest_sse4_1.c mc_denoise_tbilateral_sse4_1.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+        else()
+            set_source_files_properties(mc_denoise_cas_sse4_1.c mc_denoise_dfttest_sse4_1.c mc_denoise_tbilateral_sse4_1.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        endif()
+    endif()
+endif()
+
 add_library(ASM_SSE4_1 OBJECT ${all_files})
