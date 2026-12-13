@@ -1764,18 +1764,22 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
                      config->enable_photon_noise_chroma ? "on" : "off");
         }
         if (config->mc_denoise) {
-            SVT_INFO("SVT [config]: mc denoise / tr / thsad \t\t\t\t\t: %d / %d / %d\n",
-                     config->mc_denoise,
-                     config->mc_denoise_tr,
-                     config->mc_denoise_thsad);
-            SVT_INFO("SVT [config]: mc denoise blksize / prefilter / limit \t\t\t: %d / %d / %.2f\n",
-                     config->mc_denoise_blksize,
-                     config->mc_denoise_prefilter,
-                     config->mc_denoise_limit);
-            if (config->mc_denoise_comp_sharp > 0.0f || config->mc_denoise_chain) {
+            if (config->mc_denoise_chain && config->mc_denoise_chain[0] != '\0') {
                 SVT_INFO("SVT [config]: mc denoise comp-sharp / chain \t\t\t\t\t: %.2f / %s\n",
                          config->mc_denoise_comp_sharp,
-                         config->mc_denoise_chain ? config->mc_denoise_chain : "(none)");
+                         config->mc_denoise_chain);
+            } else {
+                SVT_INFO("SVT [config]: mc denoise / tr / thsad \t\t\t\t\t: %d / %d / %d\n",
+                         config->mc_denoise,
+                         config->mc_denoise_tr,
+                         config->mc_denoise_thsad);
+                SVT_INFO("SVT [config]: mc denoise blksize / prefilter / limit \t\t\t: %d / %d / %.2f\n",
+                         config->mc_denoise_blksize,
+                         config->mc_denoise_prefilter,
+                         config->mc_denoise_limit);
+                if (config->mc_denoise_comp_sharp > 0.0f) {
+                    SVT_INFO("SVT [config]: mc denoise comp-sharp \t\t\t\t\t\t: %.2f\n", config->mc_denoise_comp_sharp);
+                }
             }
         }
         SVT_INFO("SVT [config]: sharpness / luminance-based QP bias \t\t\t\t: %d / %d\n",
