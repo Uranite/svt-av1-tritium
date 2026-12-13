@@ -361,5 +361,8 @@ Alliance for Open Media Patent License 1.0. See [LICENSE](LICENSE-BSD2.md) and
 [PATENTS](PATENTS.md) for details. Starting from v0.9, SVT-AV1 is licensed
 under the BSD-3-clause clear license and the Alliance for Open Media Patent
 License 1.0. See [LICENSE](LICENSE.md) and [PATENTS](PATENTS.md) for details.
-
-*SVT-AV1-Tritium does not feature license modifications from mainline SVT-AV1.*
+SVT-AV1-Tritium binaries shipped with the motion-compensated denoiser
+(`--mc-denoise`) additionally include GPL-licensed code, so their effective
+license is GPL-3.0-or-later; see [LICENSE-GPLv3.txt](LICENSE-GPLv3.txt) for
+details. Builds with `-DENABLE_GPL_MVUTENSILS=OFF` exclude the denoiser and
+remain under the licenses above.
