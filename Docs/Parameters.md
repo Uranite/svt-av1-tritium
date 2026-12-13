@@ -639,9 +639,12 @@ When enabled, the `--adaptive-film-grain` parameter adaptively varies the film g
 Adaptive film grain is disabled by default.
 
 ### `--mc-denoise [0-1]`
-Motion-compensated temporal denoising applied to the input before encoding. `--mc-denoise-chain` takes a semicolon-separated stage chain: `pre=`, `search=`, and `comp=` accept `dfttest`, `tbilateral`, or `cas`, followed by `super`, `analyse`, `recalc`, and `degrain`. When set, it replaces the flat `--mc-denoise-*` options. The denoiser requires `-DENABLE_GPL_MVUTENSILS=ON` (the default); with the option off, `--mc-denoise 1` returns `EB_ErrorBadParameter`. With `--film-grain -1`, film grain is estimated from the original pixels and mc-denoise acts as the denoise pass.
+Motion-compensated temporal denoising applied to the input before encoding. The denoiser requires `-DENABLE_GPL_MVUTENSILS=ON` (the default).
 
-Example `--mc-denoise-chain`:
+### `--mc-denoise-chain <string>`
+Semicolon-separated stage-chain specification for `--mc-denoise` (`pre=`, `search=`, `comp=`, `super`, `super_comp`, `analyse`, `recalc`, `degrain`). When set, it overrides the flat `--mc-denoise-*` options. See [Appendix-Mc-Denoise.md](Appendix-Mc-Denoise.md) for the full stage and parameter reference.
+
+Example:
 
 ```
 --mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=11,sdev=1.0,idev=50.0,cs=3.0,restype=2,d2=1);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,pel=4,rfilter=2,sharp=2);analyse(blksize=64,overlap=32,search=3,searchparam=4,truemotion=1);recalc(blksize=32,overlap=16,search=3,searchparam=4,dct=10);recalc(blksize=16,overlap=8,search=3,searchparam=4,dct=10);recalc(blksize=8,overlap=4,search=3,searchparam=4,dct=10);recalc(blksize=4,overlap=2,search=3,searchparam=4,dct=10);degrain(tr=3,thsad=80,thscd1=400)"
