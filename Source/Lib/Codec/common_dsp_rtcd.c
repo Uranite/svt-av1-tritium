@@ -453,6 +453,8 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_AVX2_AVX512(ptr, c, avx2, avx512)                   SET_FUNCTIONS_AVX2(ptr, c, 0, 0, 0, 0, 0, 0, 0, 0, avx2, avx512)
 #define SET_SSE2_AVX2_AVX512(ptr, c, sse2, avx2, avx512)        SET_FUNCTIONS_AVX2(ptr, c, 0, 0, sse2, 0, 0, 0, 0, 0, avx2, avx512)
 #define SET_SSE2_SSSE3_AVX2_AVX512(ptr, c, sse2, ssse3, avx2, avx512) SET_FUNCTIONS_AVX2(ptr, c, 0, 0, sse2, 0, ssse3, 0, 0, 0, avx2, avx512)
+#define SET_SSE2_SSE41_AVX2_AVX512(ptr, c, sse2, sse4_1, avx2, avx512) SET_FUNCTIONS_AVX2(ptr, c, 0, 0, sse2, 0, 0, sse4_1, 0, 0, avx2, avx512)
+#define SET_SSE2_SSSE3_SSE41_AVX2_AVX512(ptr, c, sse2, ssse3, sse4_1, avx2, avx512) SET_FUNCTIONS_AVX2(ptr, c, 0, 0, sse2, 0, ssse3, sse4_1, 0, 0, avx2, avx512)
 #define SET_SSSE3_AVX2(ptr, c, ssse3, avx2)                     SET_FUNCTIONS_AVX2(ptr, c, 0, 0, 0, 0, ssse3, 0, 0, 0, avx2, 0)
 #elif defined ARCH_AARCH64
 #define SET_NEON(ptr, c, neon)                                  SET_FUNCTIONS_NEON(ptr, c, neon, 0, 0, 0, 0)
@@ -503,6 +505,114 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
 #endif
 
 #if CONFIG_ENABLE_GPL_MVUTENSILS
+#if defined(ARCH_X86_64)
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, svt_mcd_simd_sad_u8u8_sse2, svt_mcd_simd_sad_u8u8_sse4_1,
+        svt_mcd_simd_sad_u8u8_avx2, svt_mcd_simd_sad_u8u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, svt_mcd_simd_sad_u16u16_sse2, svt_mcd_simd_sad_u16u16_sse4_1,
+        svt_mcd_simd_sad_u16u16_avx2, svt_mcd_simd_sad_u16u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, svt_mcd_simd_sad_u8u16_sse2, svt_mcd_simd_sad_u8u16_sse4_1,
+        svt_mcd_simd_sad_u8u16_avx2, svt_mcd_simd_sad_u8u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, svt_mcd_simd_sad_u16u8_sse2, svt_mcd_simd_sad_u16u8_sse4_1,
+        svt_mcd_simd_sad_u16u8_avx2, svt_mcd_simd_sad_u16u8_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, svt_mcd_simd_satd_u8u8_sse2, svt_mcd_simd_satd_u8u8_ssse3,
+        svt_mcd_simd_satd_u8u8_sse4_1, svt_mcd_simd_satd_u8u8_avx2, svt_mcd_simd_satd_u8u8_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_sse2, svt_mcd_simd_satd_u16u16_ssse3,
+        svt_mcd_simd_satd_u16u16_sse4_1, svt_mcd_simd_satd_u16u16_avx2, svt_mcd_simd_satd_u16u16_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u10u10_sse2, svt_mcd_simd_satd_u10u10_ssse3,
+        svt_mcd_simd_satd_u10u10_sse4_1, svt_mcd_simd_satd_u10u10_avx2, svt_mcd_simd_satd_u10u10_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, svt_mcd_simd_halfpel_h_u8_sse2, svt_mcd_simd_halfpel_h_u8_ssse3,
+        svt_mcd_simd_halfpel_h_u8_sse4_1, svt_mcd_simd_halfpel_h_u8_avx2, svt_mcd_simd_halfpel_h_u8_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, svt_mcd_simd_halfpel_v_u8_sse2, svt_mcd_simd_halfpel_v_u8_ssse3,
+        svt_mcd_simd_halfpel_v_u8_sse4_1, svt_mcd_simd_halfpel_v_u8_avx2, svt_mcd_simd_halfpel_v_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, svt_mcd_simd_halfpel_h_u16_sse2, svt_mcd_simd_halfpel_h_u16_sse4_1,
+        svt_mcd_simd_halfpel_h_u16_avx2, svt_mcd_simd_halfpel_h_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, svt_mcd_simd_halfpel_v_u16_sse2, svt_mcd_simd_halfpel_v_u16_sse4_1,
+        svt_mcd_simd_halfpel_v_u16_avx2, svt_mcd_simd_halfpel_v_u16_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, svt_mcd_simd_reduce_row_u8_sse2, svt_mcd_simd_reduce_row_u8_ssse3,
+        svt_mcd_simd_reduce_row_u8_sse4_1, svt_mcd_simd_reduce_row_u8_avx2, svt_mcd_simd_reduce_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, svt_mcd_simd_reduce_row_u16_sse2,
+        svt_mcd_simd_reduce_row_u16_sse4_1, svt_mcd_simd_reduce_row_u16_avx2, svt_mcd_simd_reduce_row_u16_avx512);
+    SET_SSE2_SSSE3_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, svt_mcd_simd_pel_refine_u8_sse2, svt_mcd_simd_pel_refine_u8_ssse3,
+        svt_mcd_simd_pel_refine_u8_sse4_1, svt_mcd_simd_pel_refine_u8_avx2, svt_mcd_simd_pel_refine_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, svt_mcd_simd_pel_refine_u16_sse2,
+        svt_mcd_simd_pel_refine_u16_sse4_1, svt_mcd_simd_pel_refine_u16_avx2, svt_mcd_simd_pel_refine_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, svt_mcd_simd_pel_quarters_u8_sse2,
+        svt_mcd_simd_pel_quarters_u8_sse4_1, svt_mcd_simd_pel_quarters_u8_avx2, svt_mcd_simd_pel_quarters_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, svt_mcd_simd_pel_quarters_u16_sse2,
+        svt_mcd_simd_pel_quarters_u16_sse4_1, svt_mcd_simd_pel_quarters_u16_avx2, svt_mcd_simd_pel_quarters_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c, svt_mcd_simd_fetch_u8_row_sse2, svt_mcd_simd_fetch_u8_row_sse4_1,
+        svt_mcd_simd_fetch_u8_row_avx2, svt_mcd_simd_fetch_u8_row_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c, svt_mcd_simd_degrain_blk_u8_sse2,
+        svt_mcd_simd_degrain_blk_u8_sse4_1, svt_mcd_simd_degrain_blk_u8_avx2, svt_mcd_simd_degrain_blk_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c, svt_mcd_simd_degrain_blk_u16_sse2,
+        svt_mcd_simd_degrain_blk_u16_sse4_1, svt_mcd_simd_degrain_blk_u16_avx2, svt_mcd_simd_degrain_blk_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c, svt_mcd_simd_overlap_add_u8_sse2,
+        svt_mcd_simd_overlap_add_u8_sse4_1, svt_mcd_simd_overlap_add_u8_avx2, svt_mcd_simd_overlap_add_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c, svt_mcd_simd_overlap_add_u16_sse2,
+        svt_mcd_simd_overlap_add_u16_sse4_1, svt_mcd_simd_overlap_add_u16_avx2, svt_mcd_simd_overlap_add_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_sse2, svt_mcd_simd_to_pixels_u8_sse4_1,
+        svt_mcd_simd_to_pixels_u8_avx2, svt_mcd_simd_to_pixels_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c, svt_mcd_simd_to_pixels_u16_sse2, svt_mcd_simd_to_pixels_u16_sse4_1,
+        svt_mcd_simd_to_pixels_u16_avx2, svt_mcd_simd_to_pixels_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c, svt_mcd_simd_mask_merge_sse2, svt_mcd_simd_mask_merge_sse4_1,
+        svt_mcd_simd_mask_merge_avx2, svt_mcd_simd_mask_merge_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
+        svt_mcd_simd_dfttest_plane_with_ctx_sse2, svt_mcd_simd_dfttest_plane_with_ctx_sse4_1, svt_mcd_simd_dfttest_plane_with_ctx_avx2,
+        svt_mcd_simd_dfttest_plane_with_ctx_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c, svt_mcd_simd_dfttest_band_sse2, svt_mcd_simd_dfttest_band_sse4_1,
+        svt_mcd_simd_dfttest_band_avx2, svt_mcd_simd_dfttest_band_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, svt_mcd_simd_cas_row_u8_sse2, svt_mcd_simd_cas_row_u8_sse4_1,
+        svt_mcd_simd_cas_row_u8_avx2, svt_mcd_simd_cas_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, svt_mcd_simd_cas_row_u16_sse2, svt_mcd_simd_cas_row_u16_sse4_1,
+        svt_mcd_simd_cas_row_u16_avx2, svt_mcd_simd_cas_row_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, svt_mcd_simd_tbil_mean_row_u8_sse2,
+        svt_mcd_simd_tbil_mean_row_u8_sse4_1, svt_mcd_simd_tbil_mean_row_u8_avx2, svt_mcd_simd_tbil_mean_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, svt_mcd_simd_tbil_mean_row_u16_sse2,
+        svt_mcd_simd_tbil_mean_row_u16_sse4_1, svt_mcd_simd_tbil_mean_row_u16_avx2, svt_mcd_simd_tbil_mean_row_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, svt_mcd_simd_tbil_med3_row_u8_sse2,
+        svt_mcd_simd_tbil_med3_row_u8_sse4_1, svt_mcd_simd_tbil_med3_row_u8_avx2, svt_mcd_simd_tbil_med3_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, svt_mcd_simd_tbil_med3_row_u16_sse2,
+        svt_mcd_simd_tbil_med3_row_u16_sse4_1, svt_mcd_simd_tbil_med3_row_u16_avx2, svt_mcd_simd_tbil_med3_row_u16_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, svt_mcd_simd_tbil_med_row_u8_sse2,
+        svt_mcd_simd_tbil_med_row_u8_sse4_1, svt_mcd_simd_tbil_med_row_u8_avx2, svt_mcd_simd_tbil_med_row_u8_avx512);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, svt_mcd_simd_tbil_med_row_u16_sse2,
+        svt_mcd_simd_tbil_med_row_u16_sse4_1, svt_mcd_simd_tbil_med_row_u16_avx2, svt_mcd_simd_tbil_med_row_u16_avx512);
+#else
     SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
     SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
     SET_ONLY_C(svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c);
@@ -538,6 +648,7 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
     SET_ONLY_C(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c);
     SET_ONLY_C(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c);
+#endif
 #endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
 
 #ifdef ARCH_X86_64

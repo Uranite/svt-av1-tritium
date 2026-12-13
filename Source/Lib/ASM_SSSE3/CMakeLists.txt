@@ -41,6 +41,13 @@ set(all_files
     variance_impl_ssse3.c
     )
 
+if(ENABLE_GPL_MVUTENSILS)
+    list(APPEND all_files
+        mc_denoise_me_ssse3.c
+        mc_denoise_pel_ssse3.c
+    )
+endif()
+
 set(asm_files
     aom_subpixel_bilinear_ssse3.asm
     aom_subpixel_8t_ssse3.asm
