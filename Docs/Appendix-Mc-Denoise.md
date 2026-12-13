@@ -161,7 +161,15 @@ flowchart TD
 | `thscd1` | `0–16320` | `400` | Scene-change block SAD threshold |
 | `thscd2` | `0.0–100.0` | `51.0` | Scene-change changed-block percentage |
 
-## Example
+## Examples
+
+Default `--mc-denoise 1` (equivalent stage chain, useful as a starting template):
+
+```
+--mc-denoise 1 --mc-denoise-chain "search=dfttest(slocation=0.0:4.0|0.2:9.0|1.0:15.0,mask=1);super(hpad=16,vpad=16,pel=2,rfilter=1,sharp=2);analyse(blksize=16,overlap=8,search=2,searchparam=2,satd=1,mvlambda=100);recalc(blksize=8,overlap=4,thsad=200,search=2,searchparam=2,satd=1,mvlambda=100);degrain(tr=1,thsad=400,thscd1=400,thscd2=51)"
+```
+
+Custom multi-pass TBilateral + CAS chain:
 
 ```
 --mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=11,sdev=1.0,idev=50.0,cs=3.0,restype=2,d2=1);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,pel=4,rfilter=2,sharp=2);analyse(blksize=64,overlap=32,search=3,searchparam=4,truemotion=1);recalc(blksize=32,overlap=16,search=3,searchparam=4,dct=10);recalc(blksize=16,overlap=8,search=3,searchparam=4,dct=10);recalc(blksize=8,overlap=4,search=3,searchparam=4,dct=10);recalc(blksize=4,overlap=2,search=3,searchparam=4,dct=10);degrain(tr=3,thsad=80,thscd1=400)"
