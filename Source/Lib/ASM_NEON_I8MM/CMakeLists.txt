@@ -35,3 +35,7 @@ target_include_directories(
   PRIVATE ${PROJECT_SOURCE_DIR}/Source/Lib/ASM_NEON/
   PRIVATE ${PROJECT_SOURCE_DIR}/Source/Lib/ASM_NEON_DOTPROD/)
 
+if(ENABLE_GPL_MVUTENSILS)
+  target_sources(ASM_NEON_I8MM PUBLIC mc_denoise_pel_neon_i8mm.c)
+endif()
+
