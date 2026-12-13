@@ -1405,8 +1405,10 @@ EbErrorType svt_aom_resource_coordination_kernel_iter(void* context) {
             svt_object_inc_live_count(pcs->y8b_wrapper, 1);
         }
         // Get Empty Output Results Object
-        // For the low delay mode, buffering for receiving EOS does not happen
-        if (scs->static_config.pred_structure == LOW_DELAY || scs->static_config.pred_structure == ALL_INTRA) {
+        // For low delay (and all-intra without mc_denoise lookahead hold), buffering for receiving EOS does not happen
+        const bool mcd_holds = (scs->enc_ctx->mcd_state != NULL) && !scs->static_config.avif;
+        if (scs->static_config.pred_structure == LOW_DELAY ||
+            (scs->static_config.pred_structure == ALL_INTRA && !mcd_holds)) {
             PictureParentControlSet* ppcs_out = pcs;
 
             ppcs_out->end_of_sequence_flag = context_ptr->end_of_sequence_flag;

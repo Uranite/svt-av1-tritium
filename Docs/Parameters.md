@@ -353,6 +353,14 @@ both 6 and 7 map to 6. Maps with at most eight distinct offsets keep their exact
 | **NoiseChroma**                  | --noise-chroma         | [-1 - 200]     | -1          | Chroma noise with strength based on `--noise` setting (-1) or set its strength independently (0-200), default is -1 [-1: ~60% of luma, 0: off, 1-200: strength value] |
 | **NoiseChromaFromLuma**          |--noise-chroma-from-luma| [0-1]          | 0           | Apply noise to chroma planes based on the luma plane. When enabled, chroma noise will appear on grayscale content, default is 0 [0: off, 1: on]                       |
 | **NoiseSize**                    | --noise-size           | [-1 - 13]      | -1          | Set size of noise grain. Higher value results in a larger-looking noise, default is -1 [-1: auto, 0-13: set grain size]                                               |
+| **McDenoise**                    | --mc-denoise               | [0-1]          | 0           | Motion-compensated temporal denoising of the input, applied before encoding [0: off, 1: on]                                                                           |
+| **McDenoiseTr**                  | --mc-denoise-tr            | [1-25]         | 1           | Temporal radius of the motion-compensated denoiser [1-25: temporal radius]                                                                                            |
+| **McDenoiseThsad**               | --mc-denoise-thsad         | [0-10000]      | 400         | SAD soft threshold; blocks at or above it get no temporal contribution [0: disabled]                                                                                  |
+| **McDenoiseBlksize**             | --mc-denoise-blksize       | [4-128]        | 16          | Analysis block size of the motion-compensated denoiser [4, 8, 16, 32, 64, 128]                                                                                        |
+| **McDenoisePrefilter**           | --mc-denoise-prefilter     | [0-1]          | 1           | Spatial prefilter guiding the motion search [0: prefilter_to_full_range, 1: dfttest]                                                                                  |
+| **McDenoiseLimit**               | --mc-denoise-limit         | [0.0-255.0]    | 255.0       | Maximum absolute output change vs. the source on the 8-bit scale [255.0 or 0.0: unlimited]                                                                            |
+| **McDenoiseCompSharp**           | --mc-denoise-comp-sharp    | [0.0-1.0]      | 0.0         | CAS sharpening strength applied to the motion-compensation reference before degrain [0.0: off]                                                                        |
+| **McDenoiseChain**               | --mc-denoise-chain         | string         | ""          | Semicolon-separated stage chain; overrides the flat `--mc-denoise-*` options                                                                                          |
 | **SuperresMode**                 | --superres-mode            | [0-4]          | 0           | Enable super-resolution mode, refer to the super-resolution section below for more info                                                                               |
 | **SuperresDenom**                | --superres-denom           | [8-16]         | 8           | Super-resolution denominator, only applicable for mode == 1 [8: no scaling, 16: half-scaling]                                                                         |
 | **SuperresKfDenom**              | --superres-kf-denom        | [8-16]         | 8           | Super-resolution denominator for key frames, only applicable for mode == 1 [8: no scaling, 16: half-scaling]                                                          |
@@ -629,6 +637,15 @@ This parameter allows advanced users to switch between four levels of quantizer 
 ### `--adaptive-film-grain [0,1]`
 When enabled, the `--adaptive-film-grain` parameter adaptively varies the film grain blocksize based on the resolution of the input video. This often greatly improves the consistency of film grain in the output video, reducing grain patterns.
 Adaptive film grain is disabled by default.
+
+### `--mc-denoise [0-1]`
+Motion-compensated temporal denoising applied to the input before encoding. `--mc-denoise-chain` takes a semicolon-separated stage chain: `pre=`, `search=`, and `comp=` accept `dfttest`, `tbilateral`, or `cas`, followed by `super`, `analyse`, `recalc`, and `degrain`. When set, it replaces the flat `--mc-denoise-*` options. The denoiser requires `-DENABLE_GPL_MVUTENSILS=ON` (the default); with the option off, `--mc-denoise 1` returns `EB_ErrorBadParameter`. With `--film-grain -1`, film grain is estimated from the original pixels and mc-denoise acts as the denoise pass.
+
+Example `--mc-denoise-chain`:
+
+```
+--mc-denoise 1 --mc-denoise-chain "pre=tbilateral(diameter=11,sdev=1.0,idev=50.0,cs=3.0,restype=2,d2=1);comp=cas(sharpness=0.2);super(hpad=16,vpad=16,pel=4,rfilter=2,sharp=2);analyse(blksize=64,overlap=32,search=3,searchparam=4,truemotion=1);recalc(blksize=32,overlap=16,search=3,searchparam=4,dct=10);recalc(blksize=16,overlap=8,search=3,searchparam=4,dct=10);recalc(blksize=8,overlap=4,search=3,searchparam=4,dct=10);recalc(blksize=4,overlap=2,search=3,searchparam=4,dct=10);degrain(tr=3,thsad=80,thscd1=400)"
+```
 
 ### Temporal filtering modes
 
