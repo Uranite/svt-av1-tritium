@@ -502,6 +502,20 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     //to use C: flags=0
 #endif
 
+#if CONFIG_ENABLE_GPL_MVUTENSILS
+    SET_ONLY_C(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c);
+    SET_ONLY_C(svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c);
+    SET_ONLY_C(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c);
+    SET_ONLY_C(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c);
+    SET_ONLY_C(svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c);
+#endif /* CONFIG_ENABLE_GPL_MVUTENSILS */
+
 #ifdef ARCH_X86_64
     SET_SSE41_AVX2(svt_aom_blend_a64_mask, svt_aom_blend_a64_mask_c, svt_aom_blend_a64_mask_sse4_1, svt_aom_blend_a64_mask_avx2);
     SET_SSE41_AVX2(svt_aom_blend_a64_hmask, svt_aom_blend_a64_hmask_c, svt_aom_blend_a64_hmask_sse4_1, svt_av1_blend_a64_hmask_avx2);
