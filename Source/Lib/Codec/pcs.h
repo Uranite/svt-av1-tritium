@@ -784,6 +784,7 @@ typedef struct PictureParentControlSet {
     EbPictureBufferDesc* enhanced_pic;
     EbPictureBufferDesc* enhanced_downscaled_pic;
     EbPictureBufferDesc* enhanced_unscaled_pic;
+    EbPictureBufferDesc* mcd_fgs_pic; // pre-denoise snapshot for auto FGS; no border; consumed by PD kernel
     // if 422/444 input, down sample to 420 for MD
     EbPictureBufferDesc*       chroma_downsampled_pic;
     bool                       is_chroma_downsampled_picture_ptr_owner;

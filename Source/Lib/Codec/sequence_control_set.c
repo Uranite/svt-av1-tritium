@@ -30,6 +30,7 @@ static void svt_sequence_control_set_dctor(EbPtr p) {
     free_sb_geoms(obj->sb_geom);
     free_scale_evts(&obj->static_config.frame_scale_evts);
     EB_FREE_ARRAY(obj->static_config.fgs_seeds);
+    EB_FREE_ARRAY(obj->static_config.mc_denoise_chain);
     EB_FREE_ARRAY(obj->static_config.sframe_posi.sframe_qps);
     EB_FREE_ARRAY(obj->static_config.sframe_posi.sframe_qp_offsets);
     obj->static_config.sframe_posi.sframe_qp_num = 0;
@@ -172,6 +173,7 @@ EbErrorType copy_sequence_control_set(SequenceControlSet* dst, SequenceControlSe
     }
     EB_FREE_ARRAY(dst->static_config.quality_zones);
     EB_FREE_ARRAY(dst->static_config.fgs_seeds);
+    EB_FREE_ARRAY(dst->static_config.mc_denoise_chain);
     // Copy the non-pointer members
     *dst = *src;
     if (src->static_config.fgs_seed_count) {
@@ -179,6 +181,11 @@ EbErrorType copy_sequence_control_set(SequenceControlSet* dst, SequenceControlSe
         memcpy(dst->static_config.fgs_seeds,
                src->static_config.fgs_seeds,
                src->static_config.fgs_seed_count * sizeof(*dst->static_config.fgs_seeds));
+    }
+    if (src->static_config.mc_denoise_chain) {
+        size_t clen = strlen(src->static_config.mc_denoise_chain) + 1;
+        EB_MALLOC_ARRAY(dst->static_config.mc_denoise_chain, clen);
+        memcpy(dst->static_config.mc_denoise_chain, src->static_config.mc_denoise_chain, clen);
     }
 
     EB_MALLOC_ARRAY(dst->b64_geom, dst->b64_total_count);
