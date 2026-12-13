@@ -1222,8 +1222,8 @@ ConfigDescription config_entry_specific[] = {
      "1: dfttest]"},
 
     {MC_DENOISE_LIMIT_TOKEN,
-     "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (8-bit scale, vs-jetpack/"
-     "MVUtensils), default is 255.0 [0.0-255.0; 255.0/0.0: unlimited]"},
+     "Maximum absolute change vs. the source allowed by the motion-compensated denoiser (8-bit scale), default is "
+     "255.0 [0.0-255.0; 255.0/0.0: unlimited]"},
 
     {MC_DENOISE_CHAIN_TOKEN,
      "Stage-chain pipeline string for motion-compensated denoising "

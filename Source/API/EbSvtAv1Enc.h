@@ -1428,14 +1428,14 @@ typedef struct EbSvtAv1EncConfiguration {
 
     /**
      * @brief Analysis block size of the motion-compensated denoiser.
-     * Supported values: 4, 8, 16, 32, 64, 128 (MVUtensils blksize).
+     * Supported values: 4, 8, 16, 32, 64, 128.
      * Default is 16.
      */
     uint32_t mc_denoise_blksize;
 
     /**
      * @brief Spatial prefilter used to guide the motion search.
-     * 0: prefilter_to_full_range (matches vs-jetpack mc_degrain default when prefilter=None)
+     * 0: prefilter_to_full_range
      * 1: dfttest prefilter
      * Default is 1.
      */
@@ -1451,7 +1451,6 @@ typedef struct EbSvtAv1EncConfiguration {
 
     /**
      * @brief Optional stage-chain specification string for --mc-denoise-chain.
-     * Owned by the app; deep-copied by the library on set_parameter.
      * Default is NULL.
      */
     char* mc_denoise_chain;
