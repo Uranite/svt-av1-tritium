@@ -97,7 +97,7 @@ if(ENABLE_FAST_DECODE_3)
     add_definitions(-DCONFIG_ENABLE_FAST_DECODE_3=1)
 endif()
 
-option(ENABLE_GPL_MVUTENSILS "Build GPL motion-compensated denoiser (MVUtensils, vs-dfttest2, TBilateral, CAS)" ON)
+option(ENABLE_GPL_MVUTENSILS "Build GPL motion-compensated denoiser" ON)
 if(ENABLE_GPL_MVUTENSILS)
     add_compile_definitions(CONFIG_ENABLE_GPL_MVUTENSILS=1)
     message(STATUS "ENABLE_GPL_MVUTENSILS=ON: building with GPL motion-compensated denoiser (effective binary license: GPL-3.0-or-later)")
