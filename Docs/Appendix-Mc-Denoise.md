@@ -1,5 +1,7 @@
 # Motion-Compensated Denoiser (`--mc-denoise-chain`)
 
+`--mc-denoise` is designed to replicate `mc_degrain` from `vs-jetpack`. By default, it uses MVUtensils for motion estimation and temporal degraining with a `dfttest2` spatial prefilter.
+
 `--mc-denoise-chain` accepts a semicolon-separated stage-chain specification for `--mc-denoise`. When set, it overrides the flat `--mc-denoise-tr`, `--mc-denoise-thsad`, `--mc-denoise-blksize`, `--mc-denoise-prefilter`, and `--mc-denoise-limit` options.
 
 ## Syntax Overview
