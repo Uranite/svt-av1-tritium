@@ -464,6 +464,10 @@ EbCpuFlags svt_aom_get_cpu_flags_to_use() { return 0; }
 #define SET_NEON_NEON_I8MM_SVE(ptr, c, neon, neon_i8mm, sve)    SET_FUNCTIONS_NEON(ptr, c, neon, 0, neon_i8mm, sve, 0)
 #define SET_NEON_SVE(ptr, c, neon, sve)                         SET_FUNCTIONS_NEON(ptr, c, neon, 0, 0, sve, 0)
 #define SET_NEON_SVE2(ptr, c, neon, sve2)                       SET_FUNCTIONS_NEON(ptr, c, neon, 0, 0, 0, sve2)
+#define SET_NEON_SVE_SVE2(ptr, c, neon, sve, sve2)              SET_FUNCTIONS_NEON(ptr, c, neon, 0, 0, sve, sve2)
+#define SET_NEON_DOTPROD_SVE(ptr, c, neon, neon_dotprod, sve)   SET_FUNCTIONS_NEON(ptr, c, neon, neon_dotprod, 0, sve, 0)
+#define SET_NEON_DOTPROD_SVE_SVE2(ptr, c, neon, neon_dotprod, sve, sve2) SET_FUNCTIONS_NEON(ptr, c, neon, neon_dotprod, 0, sve, sve2)
+#define SET_NEON_I8MM_SVE_SVE2(ptr, c, neon, neon_i8mm, sve, sve2) SET_FUNCTIONS_NEON(ptr, c, neon, 0, neon_i8mm, sve, sve2)
 // MOBILE size lever: the compound jnt_convolve kernels serve only VOD (RTC and AVIF never run them); NEON-only
 // drops their dotprod tier to save binary size at a small VOD speed cost. Other builds keep the full registration.
 #if MOBILE_BUILD
@@ -612,6 +616,103 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, svt_mcd_simd_tbil_med_row_u16_sse2,
         svt_mcd_simd_tbil_med_row_u16_sse4_1, svt_mcd_simd_tbil_med_row_u16_avx2, svt_mcd_simd_tbil_med_row_u16_avx512);
+#elif defined(ARCH_AARCH64)
+    SET_NEON_DOTPROD_SVE(
+        svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c, svt_mcd_simd_sad_u8u8_neon, svt_mcd_simd_sad_u8u8_neon_dotprod,
+        svt_mcd_simd_sad_u8u8_sve);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c, svt_mcd_simd_sad_u16u16_neon, svt_mcd_simd_sad_u16u16_sve,
+        svt_mcd_simd_sad_u16u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_sad_u8u16, svt_mcd_simd_sad_u8u16_c, svt_mcd_simd_sad_u8u16_neon, svt_mcd_simd_sad_u8u16_sve,
+        svt_mcd_simd_sad_u8u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_sad_u16u8, svt_mcd_simd_sad_u16u8_c, svt_mcd_simd_sad_u16u8_neon, svt_mcd_simd_sad_u16u8_sve,
+        svt_mcd_simd_sad_u16u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_satd_u8u8, svt_mcd_simd_satd_u8u8_c, svt_mcd_simd_satd_u8u8_neon, svt_mcd_simd_satd_u8u8_sve,
+        svt_mcd_simd_satd_u8u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_satd_u16u16, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u16u16_neon, svt_mcd_simd_satd_u16u16_sve,
+        svt_mcd_simd_satd_u16u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_satd_u10u10, svt_mcd_simd_satd_u16u16_c, svt_mcd_simd_satd_u10u10_neon, svt_mcd_simd_satd_u10u10_sve,
+        svt_mcd_simd_satd_u10u10_sve);
+    SET_NEON_I8MM_SVE_SVE2(
+        svt_mcd_simd_halfpel_h_u8, svt_mcd_simd_halfpel_h_u8_c, svt_mcd_simd_halfpel_h_u8_neon, svt_mcd_simd_halfpel_h_u8_neon_i8mm,
+        svt_mcd_simd_halfpel_h_u8_sve, svt_mcd_simd_halfpel_h_u8_sve2);
+    SET_NEON_I8MM_SVE_SVE2(
+        svt_mcd_simd_halfpel_v_u8, svt_mcd_simd_halfpel_v_u8_c, svt_mcd_simd_halfpel_v_u8_neon, svt_mcd_simd_halfpel_v_u8_neon_i8mm,
+        svt_mcd_simd_halfpel_v_u8_sve, svt_mcd_simd_halfpel_v_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_halfpel_h_u16, svt_mcd_simd_halfpel_h_u16_c, svt_mcd_simd_halfpel_h_u16_neon, svt_mcd_simd_halfpel_h_u16_sve,
+        svt_mcd_simd_halfpel_h_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_halfpel_v_u16, svt_mcd_simd_halfpel_v_u16_c, svt_mcd_simd_halfpel_v_u16_neon, svt_mcd_simd_halfpel_v_u16_sve,
+        svt_mcd_simd_halfpel_v_u16_sve2);
+    SET_NEON_DOTPROD_SVE_SVE2(
+        svt_mcd_simd_reduce_row_u8, svt_mcd_simd_reduce_row_u8_c, svt_mcd_simd_reduce_row_u8_neon,
+        svt_mcd_simd_reduce_row_u8_neon_dotprod, svt_mcd_simd_reduce_row_u8_sve, svt_mcd_simd_reduce_row_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_reduce_row_u16, svt_mcd_simd_reduce_row_u16_c, svt_mcd_simd_reduce_row_u16_neon,
+        svt_mcd_simd_reduce_row_u16_sve, svt_mcd_simd_reduce_row_u16_sve2);
+    SET_NEON_I8MM_SVE_SVE2(
+        svt_mcd_simd_pel_refine_u8, svt_mcd_simd_pel_refine_u8_c, svt_mcd_simd_pel_refine_u8_neon,
+        svt_mcd_simd_pel_refine_u8_neon_i8mm, svt_mcd_simd_pel_refine_u8_sve, svt_mcd_simd_pel_refine_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_pel_refine_u16, svt_mcd_simd_pel_refine_u16_c, svt_mcd_simd_pel_refine_u16_neon,
+        svt_mcd_simd_pel_refine_u16_sve, svt_mcd_simd_pel_refine_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_pel_quarters_u8, svt_mcd_simd_pel_quarters_u8_c, svt_mcd_simd_pel_quarters_u8_neon,
+        svt_mcd_simd_pel_quarters_u8_sve, svt_mcd_simd_pel_quarters_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_pel_quarters_u16, svt_mcd_simd_pel_quarters_u16_c, svt_mcd_simd_pel_quarters_u16_neon,
+        svt_mcd_simd_pel_quarters_u16_sve, svt_mcd_simd_pel_quarters_u16_sve2);
+    SET_NEON_SVE(svt_mcd_simd_fetch_u8_row, svt_mcd_simd_fetch_u8_row_c, svt_mcd_simd_fetch_u8_row_neon,
+                     svt_mcd_simd_fetch_u8_row_sve);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_degrain_blk_u8, svt_mcd_simd_degrain_blk_u8_c, svt_mcd_simd_degrain_blk_u8_neon,
+        svt_mcd_simd_degrain_blk_u8_sve, svt_mcd_simd_degrain_blk_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_degrain_blk_u16, svt_mcd_simd_degrain_blk_u16_c, svt_mcd_simd_degrain_blk_u16_neon,
+        svt_mcd_simd_degrain_blk_u16_sve, svt_mcd_simd_degrain_blk_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_overlap_add_u8, svt_mcd_simd_overlap_add_u8_c, svt_mcd_simd_overlap_add_u8_neon,
+        svt_mcd_simd_overlap_add_u8_sve, svt_mcd_simd_overlap_add_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c, svt_mcd_simd_overlap_add_u16_neon,
+        svt_mcd_simd_overlap_add_u16_sve, svt_mcd_simd_overlap_add_u16_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_neon, svt_mcd_simd_to_pixels_u8_sve,
+        svt_mcd_simd_to_pixels_u8_sve2);
+    SET_NEON_SVE_SVE2(
+        svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c, svt_mcd_simd_to_pixels_u16_neon, svt_mcd_simd_to_pixels_u16_sve,
+        svt_mcd_simd_to_pixels_u16_sve2);
+    SET_NEON_SVE(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c, svt_mcd_simd_mask_merge_neon, svt_mcd_simd_mask_merge_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
+        svt_mcd_simd_dfttest_plane_with_ctx_neon, svt_mcd_simd_dfttest_plane_with_ctx_sve);
+    SET_NEON_SVE(svt_mcd_simd_dfttest_band, svt_mcd_simd_dfttest_band_c, svt_mcd_simd_dfttest_band_neon, svt_mcd_simd_dfttest_band_sve);
+    SET_NEON_SVE(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, svt_mcd_simd_cas_row_u8_neon, svt_mcd_simd_cas_row_u8_sve);
+    SET_NEON_SVE(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, svt_mcd_simd_cas_row_u16_neon, svt_mcd_simd_cas_row_u16_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_mean_row_u8, svt_mcd_simd_tbil_mean_row_u8_c, svt_mcd_simd_tbil_mean_row_u8_neon,
+        svt_mcd_simd_tbil_mean_row_u8_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_mean_row_u16, svt_mcd_simd_tbil_mean_row_u16_c, svt_mcd_simd_tbil_mean_row_u16_neon,
+        svt_mcd_simd_tbil_mean_row_u16_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med3_row_u8, svt_mcd_simd_tbil_med3_row_u8_c, svt_mcd_simd_tbil_med3_row_u8_neon,
+        svt_mcd_simd_tbil_med3_row_u8_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med3_row_u16, svt_mcd_simd_tbil_med3_row_u16_c, svt_mcd_simd_tbil_med3_row_u16_neon,
+        svt_mcd_simd_tbil_med3_row_u16_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med_row_u8, svt_mcd_simd_tbil_med_row_u8_c, svt_mcd_simd_tbil_med_row_u8_neon,
+        svt_mcd_simd_tbil_med_row_u8_sve);
+    SET_NEON_SVE(
+        svt_mcd_simd_tbil_med_row_u16, svt_mcd_simd_tbil_med_row_u16_c, svt_mcd_simd_tbil_med_row_u16_neon,
+        svt_mcd_simd_tbil_med_row_u16_sve);
 #else
     SET_ONLY_C(svt_mcd_simd_sad_u8u8, svt_mcd_simd_sad_u8u8_c);
     SET_ONLY_C(svt_mcd_simd_sad_u16u16, svt_mcd_simd_sad_u16u16_c);
