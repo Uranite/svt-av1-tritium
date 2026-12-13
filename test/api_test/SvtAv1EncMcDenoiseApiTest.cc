@@ -399,6 +399,16 @@ TEST(McDenoisePipelineApiTest, FlagshipTargetChainDeterminismAndSimdParity) {
     EXPECT_EQ(bs_lp4, bs_c);
 }
 
+TEST(McDenoisePipelineApiTest, OverlaysReceiveDenoisedPixelsAndStayDeterministic) {
+    std::vector<uint8_t> bs_off, bs_lp1, bs_lp4;
+    ASSERT_TRUE(encode_with_custom_tr(0, 1, 0, 3, true, RANDOM_ACCESS, 16, &bs_off, true));
+    ASSERT_TRUE(encode_with_custom_tr(2, 1, 0, 3, true, RANDOM_ACCESS, 16, &bs_lp1, true));
+    ASSERT_TRUE(encode_with_custom_tr(2, 4, 0, 3, true, RANDOM_ACCESS, 16, &bs_lp4, true));
+    EXPECT_FALSE(bs_lp1.empty());
+    EXPECT_EQ(bs_lp1, bs_lp4);
+    EXPECT_NE(bs_off, bs_lp1);
+}
+
 #else /* !CONFIG_ENABLE_GPL_MVUTENSILS */
 
 TEST(McDenoiseDisabledApiTest, RejectsMcDenoiseInBsdCleanBuild) {

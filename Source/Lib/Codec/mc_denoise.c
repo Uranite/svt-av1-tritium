@@ -10,7 +10,7 @@
 // refs: denoise takes refs on center + neighbours under s->mutex; a recycling arrival installs a fresh McdBufs rather than reuse a live reader's
 // eager builds: helper pool runs the same build_mutex-serialized builders as the lazy path, so each cache is built once, bit-identical
 // search planes padded >=64/side, edge-replicated, data at visible origin; luma-mask merge in place over dfttest output; 10-bit split packed in / unpacked out at the edges
-// overlays pass through undenoised; low-delay/all-intra disables the hold queue
+// overlays receive their paired base picture's denoised pixels during write-back; low-delay/avif disables the hold queue
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -1405,6 +1405,9 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
 
         if (rc == MCD_SUCCESS) {
             mcd_write_back(center, pop->pcs->enhanced_pic);
+            if (pop->pcs->overlay_ppcs_ptr && pop->pcs->overlay_ppcs_ptr->enhanced_pic) {
+                mcd_write_back(center, pop->pcs->overlay_ppcs_ptr->enhanced_pic);
+            }
         }
     }
 
