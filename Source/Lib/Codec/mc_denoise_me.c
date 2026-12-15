@@ -2083,21 +2083,10 @@ static void mcd_inv_row_worker(void* ctx_ptr, uint32_t by_start, uint32_t by_end
             lv.predictor = lv.best_mv;
             lv.lambda    = (blky == 0) ? 0 : jc->lambda_lvl;
 
-            if (jc->is_hole[idx] != 0) {
+            if (jc->is_hole[idx] != 0 || lv.best_mv.sad > jc->refine_th_y) {
                 lv.search_type  = jc->eff_st;
-                lv.search_param = 4;
+                lv.search_param = jc->is_hole[idx] ? 4 : me_imin(jc->base_sp, 2);
                 me_refine(&lv);
-            } else if (lv.best_mv.sad > jc->refine_th_y) {
-                if (jc->eff_st == MCD_SEARCH_HEX2) {
-                    me_diamond_search(&lv, 1);
-                    if (lv.best_mv.sad > jc->refine_th_y * 2) {
-                        me_hex2_search(&lv, me_imin(jc->base_sp, 2));
-                    }
-                } else {
-                    lv.search_type  = jc->eff_st;
-                    lv.search_param = me_imin(jc->base_sp, 2);
-                    me_refine(&lv);
-                }
             }
             if (jc->chroma) {
                 lv.best_mv.sad += (int64_t)me_eval_chroma_plane(&lv, 1u, lv.best_mv.x, lv.best_mv.y, 0) +
@@ -2141,8 +2130,7 @@ static void me_refine_from_seeds(const McdFrame* cur, const McdFrame* ref, McdPe
     const int64_t  lambda_lvl = lambda_raw / (int64_t)(pel_val * pel_val);
 
     const int32_t ref_th_base = last_rcfg ? last_rcfg->thsad : (dcfg ? (dcfg->thsad[0] / 2) : 200);
-    int64_t       refine_th_y =
-        (int64_t)((double)ref_th_base * (double)pixel_max / 255.0 + 0.5) * blk_area / 64 * (satd ? 2 : 1);
+    int64_t       refine_th_y = (int64_t)((double)ref_th_base * (double)pixel_max / 255.0 + 0.5) * blk_area / 64;
     if (!last_rcfg && refine_th_y < 1) {
         refine_th_y = 1;
     }
