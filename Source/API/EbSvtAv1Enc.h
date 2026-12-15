@@ -1462,6 +1462,15 @@ typedef struct EbSvtAv1EncConfiguration {
      */
     float mc_denoise_comp_sharp;
 
+    /**
+     * @brief Fast 8-bit MSB motion-search mode for >8-bit inputs.
+     * 0: use native bit depth (uint16_t) for search prefilter/pyramid/ME (default).
+     * 1: run motion-search prefilter/pyramid/ME on 8-bit MSB planes for >8-bit inputs
+     *    while keeping compensation and degrain at native bit depth.
+     * Default is 0.
+     */
+    uint32_t mc_denoise_fast;
+
     /* The padding reserve is exhausted; this public struct no longer keeps
      * ABI compatibility with older releases. */
 } EbSvtAv1EncConfiguration;

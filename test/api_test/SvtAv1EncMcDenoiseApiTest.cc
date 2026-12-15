@@ -241,6 +241,111 @@ TEST(McDenoisePipelineApiTest, DefaultDfttestPrefilterSimdMatchesScalarBitExact)
     EXPECT_EQ(bs_simd, bs_c);
 }
 
+TEST(McDenoisePipelineApiTest, FastMode10BitSimdMatchesScalarAndValidatesRange) {
+    {
+        EbComponentType* enc = nullptr;
+        EbSvtAv1EncConfiguration cfg{};
+        ASSERT_EQ(svt_av1_enc_init_handle(&enc, &cfg), EB_ErrorNone);
+        cfg.source_width         = kWidth;
+        cfg.source_height        = kHeight;
+        cfg.encoder_bit_depth    = 10;
+        cfg.encoder_color_format = EB_YUV420;
+        cfg.mc_denoise           = 1;
+        cfg.mc_denoise_fast      = 2;
+        EXPECT_EQ(svt_av1_enc_set_parameter(enc, &cfg), EB_ErrorBadParameter);
+        svt_av1_enc_deinit_handle(enc);
+    }
+
+    auto run_fast10 = [](uint64_t cpu_flags, std::vector<uint8_t>* bitstream) -> bool {
+        EbComponentType* enc = nullptr;
+        bool enc_initialized = false;
+        bool eos = false;
+        auto cleanup = [&]() {
+            if (enc_initialized) svt_av1_enc_deinit(enc);
+            if (enc) svt_av1_enc_deinit_handle(enc);
+        };
+        EbSvtAv1EncConfiguration cfg{};
+        if (svt_av1_enc_init_handle(&enc, &cfg) != EB_ErrorNone) return false;
+        cfg.source_width           = kWidth;
+        cfg.source_height          = kHeight;
+        cfg.frame_rate_numerator   = 30;
+        cfg.frame_rate_denominator = 1;
+        cfg.encoder_bit_depth      = 10;
+        cfg.encoder_color_format   = EB_YUV420;
+        cfg.enc_mode               = 10;
+        cfg.pred_structure         = RANDOM_ACCESS;
+        cfg.hierarchical_levels    = 3;
+        cfg.level_of_parallelism   = 2;
+        cfg.rate_control_mode      = SVT_AV1_RC_MODE_CQP_OR_CRF;
+        cfg.qp                     = 32;
+        cfg.enable_tf              = 0;
+        cfg.mc_denoise             = 1;
+        cfg.mc_denoise_tr          = 1;
+        cfg.mc_denoise_prefilter   = 1;
+        cfg.mc_denoise_fast        = 1;
+        if (cpu_flags != UINT64_MAX) cfg.use_cpu_flags = cpu_flags;
+        if (svt_av1_enc_set_parameter(enc, &cfg) != EB_ErrorNone || svt_av1_enc_init(enc) != EB_ErrorNone) {
+            cleanup();
+            return false;
+        }
+        enc_initialized = true;
+        svt_av1_video_source::DummyVideoSource src(IMG_FMT_420, kWidth, kHeight, 10);
+        if (src.open_source(0, 8) != EB_ErrorNone) {
+            cleanup();
+            return false;
+        }
+        bool ok = true;
+        auto drain = [&](bool block) {
+            while (!eos && ok) {
+                EbBufferHeaderType* pkt = nullptr;
+                const EbErrorType rc = svt_av1_enc_get_packet(enc, &pkt, block);
+                if (rc == EB_NoErrorEmptyQueue) return;
+                if (rc != EB_ErrorNone || !pkt) {
+                    ok = false;
+                    if (pkt) svt_av1_enc_release_out_buffer(&pkt);
+                    return;
+                }
+                eos = (pkt->flags & EB_BUFFERFLAG_EOS) != 0;
+                if (pkt->n_filled_len > 0) {
+                    bitstream->insert(bitstream->end(), pkt->p_buffer, pkt->p_buffer + pkt->n_filled_len);
+                }
+                svt_av1_enc_release_out_buffer(&pkt);
+            }
+        };
+        for (uint32_t fi = 0; fi < 8 && ok; ++fi) {
+            EbSvtIOFormat* frame = src.get_next_frame();
+            if (!frame) {
+                ok = false;
+                break;
+            }
+            EbBufferHeaderType in{};
+            in.size         = sizeof(in);
+            in.p_buffer     = reinterpret_cast<uint8_t*>(frame);
+            in.n_filled_len = src.get_frame_size();
+            in.pts          = fi;
+            in.pic_type     = EB_AV1_INVALID_PICTURE;
+            if (svt_av1_enc_send_picture(enc, &in) != EB_ErrorNone) ok = false;
+            drain(false);
+        }
+        EbBufferHeaderType eos_hdr{};
+        eos_hdr.size     = sizeof(eos_hdr);
+        eos_hdr.flags    = EB_BUFFERFLAG_EOS;
+        eos_hdr.pic_type = EB_AV1_INVALID_PICTURE;
+        if (svt_av1_enc_send_picture(enc, &eos_hdr) != EB_ErrorNone) ok = false;
+        drain(true);
+        src.close_source();
+        cleanup();
+        return ok && eos && !bitstream->empty();
+    };
+
+    std::vector<uint8_t> bs_simd1, bs_simd2, bs_c;
+    ASSERT_TRUE(run_fast10(UINT64_MAX, &bs_simd1));
+    ASSERT_TRUE(run_fast10(UINT64_MAX, &bs_simd2));
+    ASSERT_TRUE(run_fast10(0, &bs_c));
+    EXPECT_EQ(bs_simd1, bs_simd2);
+    EXPECT_EQ(bs_simd1, bs_c);
+}
+
 static bool encode_with_custom_tr(uint32_t tr, uint32_t lp, int32_t lookahead, uint32_t hier_levels,
                                   bool overlays, PredStructure pred, uint32_t frames,
                                   std::vector<uint8_t>* bitstream, bool perturb_frame0 = false,

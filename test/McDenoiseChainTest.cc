@@ -117,6 +117,10 @@ TEST(McDenoiseChainTest, FlatFlagsUseUpstreamScalesAndGuardBlksize4) {
     EXPECT_EQ(cfg.mc_denoise_prefilter, 0u);
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-limit", "3.5"), EB_ErrorNone);
     EXPECT_FLOAT_EQ(cfg.mc_denoise_limit, 3.5f);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-fast", "1"), EB_ErrorNone);
+    EXPECT_EQ(cfg.mc_denoise_fast, 1u);
+    EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-fast", "0"), EB_ErrorNone);
+    EXPECT_EQ(cfg.mc_denoise_fast, 0u);
 
     // low-level knobs chain-only
     EXPECT_EQ(svt_av1_enc_parse_parameter(&cfg, "mc-denoise-thsad2", "250"), EB_ErrorBadParameter);
