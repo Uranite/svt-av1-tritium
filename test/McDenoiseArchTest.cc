@@ -642,8 +642,8 @@ TEST(McDenoiseArch, DegrainParallelStripesZeroRefAndCompactionParity) {
                     v1[idx].sad_norm = 0;
                 }
             }
-            McdMeResult r0{bw, bh, ov, ov, 2u, true, nbx, nby, v0.data(), false, nullptr};
-            McdMeResult r1{bw, bh, ov, ov, 2u, true, nbx, nby, v1.data(), false, nullptr};
+            McdMeResult r0{bw, bh, ov, ov, 2u, true, nbx, nby, v0.data(), false, nullptr, 0u};
+            McdMeResult r1{bw, bh, ov, ov, 2u, true, nbx, nby, v1.data(), false, nullptr, 0u};
             const McdFrame*    refs[2]  = {&f_r0.fr, &f_r1.fr};
             const McdMeResult* ress[2]  = {&r0, &r1};
             const int32_t      deltas[2] = {1, -1};
@@ -686,6 +686,88 @@ TEST(McDenoiseArch, DegrainParallelStripesZeroRefAndCompactionParity) {
 
     svt_mcd_overlap_cache_destroy(&ovc);
     svt_mcd_degrain_scratch_destroy(&dsc);
+    svt_mcd_buf_pool_destroy(&bp);
+    svt_mcd_pool_destroy(&pool, nullptr);
+}
+
+TEST(McDenoiseArch, MaskMergePoolParallelMatchesSerialBitExact) {
+    McdPool*    pool = nullptr;
+    McdBufPool* bp   = nullptr;
+    ASSERT_EQ(svt_mcd_pool_create(4u, &pool), MCD_SUCCESS);
+    ASSERT_EQ(svt_mcd_buf_pool_create(16ull * 1024ull * 1024ull, &bp), MCD_SUCCESS);
+
+    const uint32_t w = 288u, h = 192u, cw = w >> 1, ch = h >> 1;
+    uint32_t       seed = 0x42424242u;
+
+    for (int bd : {8, 10}) {
+        const bool     hbd  = (bd > 8);
+        const uint32_t maxv = (1u << bd) - 1u;
+        for (bool fr : {false, true}) {
+            std::vector<uint8_t>  sy8(w * h), su8(cw * ch), sv8(cw * ch);
+            std::vector<uint8_t>  fy8(w * h), fu8(cw * ch), fv8(cw * ch);
+            std::vector<uint8_t>  oy8_s(w * h), ou8_s(cw * ch), ov8_s(cw * ch);
+            std::vector<uint8_t>  oy8_p(w * h), ou8_p(cw * ch), ov8_p(cw * ch);
+            std::vector<uint16_t> sy16(w * h), su16(cw * ch), sv16(cw * ch);
+            std::vector<uint16_t> fy16(w * h), fu16(cw * ch), fv16(cw * ch);
+            std::vector<uint16_t> oy16_s(w * h), ou16_s(cw * ch), ov16_s(cw * ch);
+            std::vector<uint16_t> oy16_p(w * h), ou16_p(cw * ch), ov16_p(cw * ch);
+
+            for (size_t i = 0; i < w * h; ++i) {
+                const uint32_t sv = lcg(seed) & maxv;
+                const uint32_t fv = lcg(seed) & maxv;
+                if (!hbd) { sy8[i] = static_cast<uint8_t>(sv); fy8[i] = static_cast<uint8_t>(fv); }
+                else { sy16[i] = static_cast<uint16_t>(sv); fy16[i] = static_cast<uint16_t>(fv); }
+            }
+            for (size_t i = 0; i < cw * ch; ++i) {
+                const uint32_t sv = lcg(seed) & maxv;
+                const uint32_t fv = lcg(seed) & maxv;
+                if (!hbd) {
+                    su8[i] = static_cast<uint8_t>(sv); fu8[i] = static_cast<uint8_t>(fv);
+                    sv8[i] = static_cast<uint8_t>(sv ^ 5u); fv8[i] = static_cast<uint8_t>(fv ^ 3u);
+                } else {
+                    su16[i] = static_cast<uint16_t>(sv); fu16[i] = static_cast<uint16_t>(fv);
+                    sv16[i] = static_cast<uint16_t>(sv ^ 5u); fv16[i] = static_cast<uint16_t>(fv ^ 3u);
+                }
+            }
+
+            McdPlane src[3] = {
+                {w, h, w, hbd, hbd ? static_cast<void*>(sy16.data()) : static_cast<void*>(sy8.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(su16.data()) : static_cast<void*>(su8.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(sv16.data()) : static_cast<void*>(sv8.data())},
+            };
+            McdPlane flt[3] = {
+                {w, h, w, hbd, hbd ? static_cast<void*>(fy16.data()) : static_cast<void*>(fy8.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(fu16.data()) : static_cast<void*>(fu8.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(fv16.data()) : static_cast<void*>(fv8.data())},
+            };
+            McdPlane oser[3] = {
+                {w, h, w, hbd, hbd ? static_cast<void*>(oy16_s.data()) : static_cast<void*>(oy8_s.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(ou16_s.data()) : static_cast<void*>(ou8_s.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(ov16_s.data()) : static_cast<void*>(ov8_s.data())},
+            };
+            McdPlane opar[3] = {
+                {w, h, w, hbd, hbd ? static_cast<void*>(oy16_p.data()) : static_cast<void*>(oy8_p.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(ou16_p.data()) : static_cast<void*>(ou8_p.data())},
+                {cw, ch, cw, hbd, hbd ? static_cast<void*>(ov16_p.data()) : static_cast<void*>(ov8_p.data())},
+            };
+
+            ASSERT_EQ(svt_mcd_prefilter_mask_merge_pool(src, flt, oser, 3u, 1u, 1u, static_cast<uint32_t>(bd), fr, 0u, bp, nullptr),
+                      MCD_SUCCESS);
+            ASSERT_EQ(svt_mcd_prefilter_mask_merge_pool(src, flt, opar, 3u, 1u, 1u, static_cast<uint32_t>(bd), fr, 0u, bp, pool),
+                      MCD_SUCCESS);
+
+            if (!hbd) {
+                EXPECT_EQ(oy8_s, oy8_p);
+                EXPECT_EQ(ou8_s, ou8_p);
+                EXPECT_EQ(ov8_s, ov8_p);
+            } else {
+                EXPECT_EQ(oy16_s, oy16_p);
+                EXPECT_EQ(ou16_s, ou16_p);
+                EXPECT_EQ(ov16_s, ov16_p);
+            }
+        }
+    }
+
     svt_mcd_buf_pool_destroy(&bp);
     svt_mcd_pool_destroy(&pool, nullptr);
 }

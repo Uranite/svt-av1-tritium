@@ -713,7 +713,8 @@ static void me_fetch_predictors(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blkx
 }
 
 static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blkx, int32_t blky, int32_t scan_dir,
-                                 int64_t bad_sad, int32_t bad_range, bool try_many, int32_t* bad_count) {
+                                 int64_t bad_sad, int32_t bad_range, bool try_many, int64_t early_exit_sad,
+                                 int32_t* bad_count) {
     McdRawVec best_many[8];
     int64_t   min_cost_many[8];
     memset(min_cost_many, 0, sizeof(min_cost_many));
@@ -761,6 +762,10 @@ static void me_pseudo_epz_search(McdMeLevelCtx* lv, int32_t blk_idx, int32_t blk
         lv->best_mv.y   = lv->predictor.y;
         lv->best_mv.sad = sp;
         lv->min_cost    = cost;
+    }
+    if (early_exit_sad > 0 && !try_many && lv->best_mv.sad <= early_exit_sad) {
+        lv->vectors[blk_idx] = lv->best_mv;
+        return;
     }
     if (try_many) {
         me_refine(lv);
@@ -1163,8 +1168,9 @@ static McdPelSet* me_get_ref_pel(const McdFrame* ref, uint32_t hpad, uint32_t vp
 }
 
 
-int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
-                              const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdBufPool* buf_pool, McdMeResult** out) {
+int svt_mcd_me_analyze_fast_ex(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
+                               const McdDegrainCfg* dcfg, bool fast_encoder_me, McdMeScratch* scratch,
+                               McdBufPool* buf_pool, McdMeResult** out) {
     McdMeResult* res        = NULL;
     McdVector*   vecs       = NULL;
     McdRawVec*   own_fld[2] = {NULL, NULL};
@@ -1326,6 +1332,9 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
 
         McdMeLevelCtx lv;
         memset(&lv, 0, sizeof(lv));
+        const bool lvl_chroma      = chroma && !fast_encoder_me;
+        const bool deferred_chroma = is_finest && chroma && fast_encoder_me;
+        const bool lvl_satd        = satd && (!fast_encoder_me || is_finest);
         for (uint32_t p = 0; p < cur->num_planes; ++p) {
             lv.curp[p] = svt_mcd_pyramid_get((const McdPyramid*)cur->pyr, p, (uint32_t)lvl);
             lv.refp[p] = svt_mcd_pyramid_get((const McdPyramid*)ref->pyr, p, (uint32_t)lvl);
@@ -1333,8 +1342,8 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
         lv.ref_pel        = is_finest ? pel : NULL;
         lv.pel_has_chroma = is_finest && pel_chroma;
         lv.highbd         = (cur->bitdepth > 8u);
-        lv.chroma         = chroma;
-        lv.use_satd       = satd;
+        lv.chroma         = lvl_chroma;
+        lv.use_satd       = lvl_satd;
         lv.smallest_plane = is_coarsest;
         lv.blk_w          = blk_w;
         lv.blk_h          = blk_h;
@@ -1372,9 +1381,9 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
         lv.pglobal        = pglobal;
         lv.very_big_sad   = blk_area * ((int64_t)1 << cur->bitdepth);
         lv.vectors        = fld_cur;
-        lv.sad_y_u8       = satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
+        lv.sad_y_u8       = lvl_satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
         lv.sad_y_u16 =
-            satd ? (cur->bitdepth <= 10u ? svt_mcd_simd_satd_u10u10 : svt_mcd_simd_satd_u16u16) : svt_mcd_simd_sad_u16u16;
+            lvl_satd ? (cur->bitdepth <= 10u ? svt_mcd_simd_satd_u10u10 : svt_mcd_simd_satd_u16u16) : svt_mcd_simd_sad_u16u16;
         lv.sad_c_u8       = svt_mcd_simd_sad_u8u8;
         lv.sad_c_u16      = svt_mcd_simd_sad_u16u16;
         for (uint32_t p = 0; p < cur->num_planes; ++p) {
@@ -1394,9 +1403,9 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
         if (is_finest || acfg->search == MCD_SEARCH_HORIZONTAL || acfg->search == MCD_SEARCH_VERTICAL) {
             lv.search_type = acfg->search;
         } else {
-            lv.search_type = MCD_SEARCH_EXHAUSTIVE;
+            lv.search_type = fast_encoder_me ? MCD_SEARCH_HEX2 : MCD_SEARCH_EXHAUSTIVE;
         }
-        lv.search_param = is_finest ? pel_search : srch_param;
+        lv.search_param = is_finest ? pel_search : (fast_encoder_me ? me_imin(srch_param, 2) : srch_param);
 
         lv.global_mv_pred.x   = global_mv.x * (1 << cur_lpel);
         lv.global_mv_pred.y   = global_mv.y * (1 << cur_lpel);
@@ -1411,6 +1420,9 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
 
         const bool try_many_lvl =
             (acfg->trymany == 2) || (acfg->trymany == 1 && !is_finest);
+        const int64_t early_exit_sad = (fast_encoder_me && is_finest)
+            ? (blk_area * ((int64_t)1 << (cur->bitdepth - 8u)) * (lvl_satd ? 2 : 1))
+            : 0;
         const int32_t hpad_s = (int32_t)(lv.eff_hpad >> (uint32_t)lvl);
         const int32_t vpad_s = (int32_t)(lv.eff_vpad >> (uint32_t)lvl);
         const int32_t ref_w  = (int32_t)lv.refp[0]->w;
@@ -1456,8 +1468,21 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
                 lv.lambda    = (blky == 0) ? 0 : lambda_lvl;
                 lv.predictor = me_clip_mv(&lv, fld_cur[blk_idx]);
 
-                me_pseudo_epz_search(
-                    &lv, blk_idx, blkx, (int32_t)blky, scan_dir, bad_sad_scaled, acfg->badrange, try_many_lvl, &bad_count);
+                me_pseudo_epz_search(&lv,
+                                     blk_idx,
+                                     blkx,
+                                     (int32_t)blky,
+                                     scan_dir,
+                                     bad_sad_scaled,
+                                     acfg->badrange,
+                                     try_many_lvl,
+                                     early_exit_sad,
+                                     &bad_count);
+                if (deferred_chroma) {
+                    const McdRawVec mv = lv.vectors[blk_idx];
+                    lv.vectors[blk_idx].sad += (int64_t)me_eval_chroma_plane(&lv, 1u, mv.x, mv.y, 0) +
+                        (int64_t)me_eval_chroma_plane(&lv, 2u, mv.x, mv.y, 0);
+                }
             }
         }
 
@@ -1489,6 +1514,7 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
     res->vecs         = vecs;
     res->scene_change = me_is_scene_change(vecs, n_blks, blk_w, blk_h, chroma, cur->x_ss, cur->y_ss, cur->bitdepth, thscd1, thscd2);
     res->pool         = buf_pool;
+    res->sad_bitdepth = cur->bitdepth;
     vecs              = NULL;
 
 fail:
@@ -1506,14 +1532,146 @@ fail:
     return MCD_SUCCESS;
 }
 
+int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
+                              const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdBufPool* buf_pool, McdMeResult** out) {
+    return svt_mcd_me_analyze_fast_ex(cur, ref, delta, acfg, dcfg, false, scratch, buf_pool, out);
+}
+
 int svt_mcd_me_analyze_cfg(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
                            const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult** out) {
     return svt_mcd_me_analyze_cfg_ex(cur, ref, delta, acfg, dcfg, scratch, NULL, out);
 }
 
 
-int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const McdRecalcCfg* rcfg,
-                               const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult* inout) {
+typedef struct McdRecalcJobCtx {
+    McdMeLevelCtx     base_lv;
+    const McdRecalcCfg* rcfg;
+    const McdVector*  old_vecs;
+    McdVector*        nv;
+    uint32_t          old_bw, old_bh, old_stepx, old_stepy, old_nbx, old_nby, old_lpel;
+    uint32_t          step_x, step_y;
+    uint32_t          x_ss, y_ss, bitdepth;
+    int64_t           blk_area;
+    int64_t           lambda_lvl;
+    int64_t           thsad_thresh;
+    bool              deferred_chroma;
+    bool              chroma;
+} McdRecalcJobCtx;
+
+static void mcd_recalc_row_worker(void* ctx_ptr, uint32_t by_start, uint32_t by_end, uint32_t worker_id) {
+    (void)worker_id;
+    const McdRecalcJobCtx* jc     = (const McdRecalcJobCtx*)ctx_ptr;
+    const McdRecalcCfg*    rcfg   = jc->rcfg;
+    McdMeLevelCtx          lv     = jc->base_lv;
+    const int32_t          hpad_s = (int32_t)lv.eff_hpad;
+    const int32_t          vpad_s = (int32_t)lv.eff_vpad;
+    const int32_t          ref_w  = (int32_t)lv.refp[0]->w;
+    const int32_t          ref_h  = (int32_t)lv.refp[0]->h;
+    const int32_t          esz    = lv.highbd ? 2 : 1;
+    const uint32_t         nbx    = lv.n_blks_x;
+    const uint32_t         blk_w  = lv.blk_w;
+    const uint32_t         blk_h  = lv.blk_h;
+
+    for (uint32_t blky = by_start; blky < by_end; ++blky) {
+        const int32_t scan_dir  = ((blky & 1u) == 0u || !rcfg->meander) ? 1 : -1;
+        const int32_t blkx_init = (scan_dir == 1) ? 0 : (int32_t)nbx - 1;
+        const int32_t y0        = (int32_t)(blky * jc->step_y);
+        lv.by_origin[0]         = y0;
+        if (jc->chroma) {
+            lv.by_origin[1] = y0 >> jc->y_ss;
+            lv.by_origin[2] = y0 >> jc->y_ss;
+        }
+        lv.dy_min = -((y0 + vpad_s) << lv.log_pel);
+        lv.dy_max = (ref_h + vpad_s - y0 - (int32_t)blk_h) << lv.log_pel;
+        if (lv.dy_max <= lv.dy_min) {
+            lv.dy_max = lv.dy_min + 1;
+        }
+
+        for (uint32_t iblkx = 0; iblkx < nbx; ++iblkx) {
+            const int32_t blkx = blkx_init + (int32_t)iblkx * scan_dir;
+            const int32_t x0   = blkx * (int32_t)jc->step_x;
+            lv.bx_origin[0]    = x0;
+            lv.cur_blk[0] = (const uint8_t*)lv.curp[0]->data +
+                ((ptrdiff_t)lv.by_origin[0] * lv.cur_stride[0] + lv.bx_origin[0]) * esz;
+            if (jc->chroma) {
+                lv.bx_origin[1] = x0 >> jc->x_ss;
+                lv.bx_origin[2] = x0 >> jc->x_ss;
+                lv.cur_blk[1]   = (const uint8_t*)lv.curp[1]->data +
+                    ((ptrdiff_t)lv.by_origin[1] * lv.cur_stride[1] + lv.bx_origin[1]) * esz;
+                lv.cur_blk[2]   = (const uint8_t*)lv.curp[2]->data +
+                    ((ptrdiff_t)lv.by_origin[2] * lv.cur_stride[2] + lv.bx_origin[2]) * esz;
+            }
+            lv.dx_min = -((x0 + hpad_s) << lv.log_pel);
+            lv.dx_max = (ref_w + hpad_s - x0 - (int32_t)blk_w) << lv.log_pel;
+            if (lv.dx_max <= lv.dx_min) {
+                lv.dx_max = lv.dx_min + 1;
+            }
+            lv.lambda = (blky == 0) ? 0 : jc->lambda_lvl;
+
+            const int32_t center_x = (int32_t)(blk_w / 2u) + x0;
+            const int32_t center_y = (int32_t)(blk_h / 2u) + y0;
+            const int32_t bx_old   = (center_x - (int32_t)(jc->old_bw / 2u)) / (int32_t)jc->old_stepx;
+            const int32_t by_old   = (center_y - (int32_t)(jc->old_bh / 2u)) / (int32_t)jc->old_stepy;
+            const int32_t dx_old   = me_imax(0, center_x - ((int32_t)(jc->old_bw / 2u) + (int32_t)jc->old_stepx * bx_old));
+            const int32_t dy_old   = me_imax(0, center_y - ((int32_t)(jc->old_bh / 2u) + (int32_t)jc->old_stepy * by_old));
+
+            const int32_t bx1 = me_imin((int32_t)jc->old_nbx - 1, me_imax(0, bx_old));
+            const int32_t bx2 = me_imin((int32_t)jc->old_nbx - 1, me_imax(0, bx_old + 1));
+            const int32_t by1 = me_imin((int32_t)jc->old_nby - 1, me_imax(0, by_old));
+            const int32_t by2 = me_imin((int32_t)jc->old_nby - 1, me_imax(0, by_old + 1));
+
+            McdRawVec vold = {0, 0, 0};
+            if (rcfg->smooth) {
+                const McdVector v1 = jc->old_vecs[(size_t)by1 * jc->old_nbx + (size_t)bx1];
+                const McdVector v2 = jc->old_vecs[(size_t)by1 * jc->old_nbx + (size_t)bx2];
+                const McdVector v3 = jc->old_vecs[(size_t)by2 * jc->old_nbx + (size_t)bx1];
+                const McdVector v4 = jc->old_vecs[(size_t)by2 * jc->old_nbx + (size_t)bx2];
+
+                const int64_t sx  = (int64_t)jc->old_stepx;
+                const int64_t sy  = (int64_t)jc->old_stepy;
+                const int64_t v1x = (int64_t)v1.x * sx + (int64_t)dx_old * (v2.x - v1.x);
+                const int64_t v1y = (int64_t)v1.y * sx + (int64_t)dx_old * (v2.y - v1.y);
+                const int64_t v2x = (int64_t)v3.x * sx + (int64_t)dx_old * (v4.x - v3.x);
+                const int64_t v2y = (int64_t)v3.y * sx + (int64_t)dx_old * (v4.y - v3.y);
+
+                vold.x = (int32_t)((v1x + ((int64_t)dy_old * (v2x - v1x)) / sy) / sx);
+                vold.y = (int32_t)((v1y + ((int64_t)dy_old * (v2y - v1y)) / sy) / sx);
+            } else {
+                const int32_t   pick_x = (dx_old * 2 < (int32_t)jc->old_stepx) ? bx1 : bx2;
+                const int32_t   pick_y = (dy_old * 2 < (int32_t)jc->old_stepy) ? by1 : by2;
+                const McdVector v      = jc->old_vecs[(size_t)pick_y * jc->old_nbx + (size_t)pick_x];
+                vold.x                 = v.x;
+                vold.y                 = v.y;
+            }
+
+            vold.x         = me_rescale_to_pel(vold.x, jc->old_lpel, lv.log_pel);
+            vold.y         = me_rescale_to_pel(vold.y, jc->old_lpel, lv.log_pel);
+            lv.predictor   = me_clip_mv(&lv, vold);
+            lv.best_mv     = lv.predictor;
+            lv.best_mv.sad = me_raw_sad(&lv, lv.predictor.x, lv.predictor.y);
+            lv.min_cost    = lv.best_mv.sad;
+
+            if (lv.best_mv.sad > jc->thsad_thresh) {
+                me_refine(&lv);
+            }
+            if (jc->deferred_chroma) {
+                lv.best_mv.sad += (int64_t)me_eval_chroma_plane(&lv, 1u, lv.best_mv.x, lv.best_mv.y, 0) +
+                    (int64_t)me_eval_chroma_plane(&lv, 2u, lv.best_mv.x, lv.best_mv.y, 0);
+            }
+
+            const size_t dst_idx      = (size_t)blky * nbx + (size_t)blkx;
+            jc->nv[dst_idx].x         = lv.best_mv.x;
+            jc->nv[dst_idx].y         = lv.best_mv.y;
+            jc->nv[dst_idx].sad       = lv.best_mv.sad;
+            jc->nv[dst_idx].sad_norm  = me_sad_to_norm(
+                lv.best_mv.sad, (uint32_t)jc->blk_area, jc->chroma, jc->x_ss, jc->y_ss, jc->bitdepth);
+        }
+    }
+}
+
+int svt_mcd_me_recalculate_cfg_ex(const McdFrame* cur, const McdFrame* ref, const McdRecalcCfg* rcfg,
+                                  const McdDegrainCfg* dcfg, bool fast_encoder_me, McdMeScratch* scratch,
+                                  McdPool* workers, McdMeResult* inout) {
     (void)scratch;
     McdVector* nv      = NULL;
     McdPelSet* pel     = NULL;
@@ -1593,164 +1751,94 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
 
     int64_t thsad_scaled = (int64_t)((double)rcfg->thsad * (double)pixel_max / 255.0 + 0.5);
     thsad_scaled         = thsad_scaled * blk_area / 64;
-    if (chroma) {
+    if (!fast_encoder_me && chroma) {
         const int64_t ratio_uv = (int64_t)((1u << cur->x_ss) * (1u << cur->y_ss));
         thsad_scaled += (thsad_scaled / ratio_uv) * 2;
     }
 
-    McdMeLevelCtx lv;
-    memset(&lv, 0, sizeof(lv));
+    McdRecalcJobCtx jc;
+    memset(&jc, 0, sizeof(jc));
+    McdMeLevelCtx* lv = &jc.base_lv;
     for (uint32_t p = 0; p < cur->num_planes; ++p) {
-        lv.curp[p] = svt_mcd_pyramid_get((const McdPyramid*)cur->pyr, p, 0u);
-        lv.refp[p] = svt_mcd_pyramid_get((const McdPyramid*)ref->pyr, p, 0u);
+        lv->curp[p] = svt_mcd_pyramid_get((const McdPyramid*)cur->pyr, p, 0u);
+        lv->refp[p] = svt_mcd_pyramid_get((const McdPyramid*)ref->pyr, p, 0u);
     }
-    lv.ref_pel        = pel;
-    lv.pel_has_chroma = pel_chroma;
-    lv.highbd         = (cur->bitdepth > 8u);
-    lv.chroma         = chroma;
-    lv.use_satd       = satd;
-    lv.blk_w          = blk_w;
-    lv.blk_h          = blk_h;
-    lv.ov_x           = ov_x;
-    lv.ov_y           = ov_y;
-    lv.bw_c           = (uint32_t)me_imax(1, (int32_t)(blk_w >> cur->x_ss));
-    lv.bh_c           = (uint32_t)me_imax(1, (int32_t)(blk_h >> cur->y_ss));
-    lv.n_blks_x       = nbx;
-    lv.n_blks_y       = nby;
-    lv.pel            = pel_val;
-    lv.log_pel        = log_pel;
-    lv.x_ss           = cur->x_ss;
-    lv.y_ss           = cur->y_ss;
+    lv->ref_pel        = pel;
+    lv->pel_has_chroma = pel_chroma;
+    lv->highbd         = (cur->bitdepth > 8u);
+    lv->chroma         = fast_encoder_me ? false : chroma;
+    lv->use_satd       = satd;
+    lv->blk_w          = blk_w;
+    lv->blk_h          = blk_h;
+    lv->ov_x           = ov_x;
+    lv->ov_y           = ov_y;
+    lv->bw_c           = (uint32_t)me_imax(1, (int32_t)(blk_w >> cur->x_ss));
+    lv->bh_c           = (uint32_t)me_imax(1, (int32_t)(blk_h >> cur->y_ss));
+    lv->n_blks_x       = nbx;
+    lv->n_blks_y       = nby;
+    lv->pel            = pel_val;
+    lv->log_pel        = log_pel;
+    lv->x_ss           = cur->x_ss;
+    lv->y_ss           = cur->y_ss;
     {
         const uint32_t avail_h = svt_mcd_pelset_plane_hpad(pel, 0u);
         const uint32_t avail_v = svt_mcd_pelset_plane_vpad(pel, 0u);
-        lv.eff_hpad            = avail_h;
-        lv.eff_vpad            = avail_v;
+        lv->eff_hpad           = avail_h;
+        lv->eff_vpad           = avail_v;
         if (chroma) {
             const uint32_t avail_hc = pel_chroma ? svt_mcd_pelset_plane_hpad(pel, 1u)
                                                  : svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 1u);
             const uint32_t avail_vc = pel_chroma ? svt_mcd_pelset_plane_vpad(pel, 1u)
                                                  : svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 1u);
-            lv.eff_hpad_c           = avail_hc;
-            lv.eff_vpad_c           = avail_vc;
+            lv->eff_hpad_c          = avail_hc;
+            lv->eff_vpad_c          = avail_vc;
         }
     }
-    lv.penalty_new  = rcfg->pnew;
-    lv.search_type  = rcfg->search;
-    lv.search_param = me_imax(rcfg->searchparam, 1);
-    lv.sad_y_u8     = satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
-    lv.sad_y_u16 =
+    lv->penalty_new  = rcfg->pnew;
+    lv->search_type  = rcfg->search;
+    lv->search_param = me_imax(rcfg->searchparam, 1);
+    lv->sad_y_u8     = satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
+    lv->sad_y_u16 =
         satd ? (cur->bitdepth <= 10u ? svt_mcd_simd_satd_u10u10 : svt_mcd_simd_satd_u16u16) : svt_mcd_simd_sad_u16u16;
-    lv.sad_c_u8     = svt_mcd_simd_sad_u8u8;
-    lv.sad_c_u16    = svt_mcd_simd_sad_u16u16;
+    lv->sad_c_u8  = svt_mcd_simd_sad_u8u8;
+    lv->sad_c_u16 = svt_mcd_simd_sad_u16u16;
     for (uint32_t p = 0; p < cur->num_planes; ++p) {
-        lv.cur_stride[p] = (int32_t)lv.curp[p]->stride;
+        lv->cur_stride[p] = (int32_t)lv->curp[p]->stride;
     }
-    svt_mcd_pelset_get_view(lv.ref_pel, 0u, &lv.ref_view[0]);
-    lv.ref_bounds[0] = mcd_pelview_bounds(&lv.ref_view[0], lv.blk_w, lv.blk_h, lv.eff_hpad, lv.eff_vpad);
-    if (lv.pel_has_chroma && cur->num_planes >= 3u) {
-        svt_mcd_pelset_get_view(lv.ref_pel, 1u, &lv.ref_view[1]);
-        svt_mcd_pelset_get_view(lv.ref_pel, 2u, &lv.ref_view[2]);
-        lv.ref_bounds[1] = mcd_pelview_bounds(&lv.ref_view[1], lv.bw_c, lv.bh_c, lv.eff_hpad_c, lv.eff_vpad_c);
-        lv.ref_bounds[2] = mcd_pelview_bounds(&lv.ref_view[2], lv.bw_c, lv.bh_c, lv.eff_hpad_c, lv.eff_vpad_c);
+    svt_mcd_pelset_get_view(lv->ref_pel, 0u, &lv->ref_view[0]);
+    lv->ref_bounds[0] = mcd_pelview_bounds(&lv->ref_view[0], lv->blk_w, lv->blk_h, lv->eff_hpad, lv->eff_vpad);
+    if (lv->pel_has_chroma && cur->num_planes >= 3u) {
+        svt_mcd_pelset_get_view(lv->ref_pel, 1u, &lv->ref_view[1]);
+        svt_mcd_pelset_get_view(lv->ref_pel, 2u, &lv->ref_view[2]);
+        lv->ref_bounds[1] = mcd_pelview_bounds(&lv->ref_view[1], lv->bw_c, lv->bh_c, lv->eff_hpad_c, lv->eff_vpad_c);
+        lv->ref_bounds[2] = mcd_pelview_bounds(&lv->ref_view[2], lv->bw_c, lv->bh_c, lv->eff_hpad_c, lv->eff_vpad_c);
     }
 
-    const int32_t hpad_s = (int32_t)lv.eff_hpad;
-    const int32_t vpad_s = (int32_t)lv.eff_vpad;
-    const int32_t ref_w  = (int32_t)lv.refp[0]->w;
-    const int32_t ref_h  = (int32_t)lv.refp[0]->h;
-    const int32_t esz    = lv.highbd ? 2 : 1;
+    jc.rcfg            = rcfg;
+    jc.old_vecs        = inout->vecs;
+    jc.nv              = nv;
+    jc.old_bw          = old_bw;
+    jc.old_bh          = old_bh;
+    jc.old_stepx       = old_stepx;
+    jc.old_stepy       = old_stepy;
+    jc.old_nbx         = old_nbx;
+    jc.old_nby         = old_nby;
+    jc.old_lpel        = old_lpel;
+    jc.step_x          = step_x;
+    jc.step_y          = step_y;
+    jc.x_ss            = cur->x_ss;
+    jc.y_ss            = cur->y_ss;
+    jc.bitdepth        = cur->bitdepth;
+    jc.blk_area        = blk_area;
+    jc.lambda_lvl      = lambda_lvl;
+    jc.thsad_thresh    = thsad_scaled;
+    jc.deferred_chroma = fast_encoder_me && chroma;
+    jc.chroma          = chroma;
 
-    for (uint32_t blky = 0; blky < nby; ++blky) {
-        const int32_t scan_dir  = ((blky & 1u) == 0u || !rcfg->meander) ? 1 : -1;
-        const int32_t blkx_init = (scan_dir == 1) ? 0 : (int32_t)nbx - 1;
-        const int32_t y0        = (int32_t)(blky * step_y);
-        lv.by_origin[0]         = y0;
-        if (chroma) {
-            lv.by_origin[1] = y0 >> cur->y_ss;
-            lv.by_origin[2] = y0 >> cur->y_ss;
-        }
-        lv.dy_min = -((y0 + vpad_s) << log_pel);
-        lv.dy_max = (ref_h + vpad_s - y0 - (int32_t)blk_h) << log_pel;
-        if (lv.dy_max <= lv.dy_min) {
-            lv.dy_max = lv.dy_min + 1;
-        }
-
-        for (uint32_t iblkx = 0; iblkx < nbx; ++iblkx) {
-            const int32_t blkx = blkx_init + (int32_t)iblkx * scan_dir;
-            const int32_t x0   = blkx * (int32_t)step_x;
-            lv.bx_origin[0]    = x0;
-            lv.cur_blk[0] = (const uint8_t*)lv.curp[0]->data +
-                ((ptrdiff_t)lv.by_origin[0] * lv.cur_stride[0] + lv.bx_origin[0]) * esz;
-            if (chroma) {
-                lv.bx_origin[1] = x0 >> cur->x_ss;
-                lv.bx_origin[2] = x0 >> cur->x_ss;
-                lv.cur_blk[1]   = (const uint8_t*)lv.curp[1]->data +
-                    ((ptrdiff_t)lv.by_origin[1] * lv.cur_stride[1] + lv.bx_origin[1]) * esz;
-                lv.cur_blk[2]   = (const uint8_t*)lv.curp[2]->data +
-                    ((ptrdiff_t)lv.by_origin[2] * lv.cur_stride[2] + lv.bx_origin[2]) * esz;
-            }
-            lv.dx_min = -((x0 + hpad_s) << log_pel);
-            lv.dx_max = (ref_w + hpad_s - x0 - (int32_t)blk_w) << log_pel;
-            if (lv.dx_max <= lv.dx_min) {
-                lv.dx_max = lv.dx_min + 1;
-            }
-            lv.lambda = (blky == 0) ? 0 : lambda_lvl;
-
-            const int32_t center_x = (int32_t)(blk_w / 2u) + x0;
-            const int32_t center_y = (int32_t)(blk_h / 2u) + y0;
-            const int32_t bx_old   = (center_x - (int32_t)(old_bw / 2u)) / (int32_t)old_stepx;
-            const int32_t by_old   = (center_y - (int32_t)(old_bh / 2u)) / (int32_t)old_stepy;
-            const int32_t dx_old   = me_imax(0, center_x - ((int32_t)(old_bw / 2u) + (int32_t)old_stepx * bx_old));
-            const int32_t dy_old   = me_imax(0, center_y - ((int32_t)(old_bh / 2u) + (int32_t)old_stepy * by_old));
-
-            const int32_t bx1 = me_imin((int32_t)old_nbx - 1, me_imax(0, bx_old));
-            const int32_t bx2 = me_imin((int32_t)old_nbx - 1, me_imax(0, bx_old + 1));
-            const int32_t by1 = me_imin((int32_t)old_nby - 1, me_imax(0, by_old));
-            const int32_t by2 = me_imin((int32_t)old_nby - 1, me_imax(0, by_old + 1));
-
-            McdRawVec vold = {0, 0, 0};
-            if (rcfg->smooth) {
-                const McdVector v1 = inout->vecs[(size_t)by1 * old_nbx + (size_t)bx1];
-                const McdVector v2 = inout->vecs[(size_t)by1 * old_nbx + (size_t)bx2];
-                const McdVector v3 = inout->vecs[(size_t)by2 * old_nbx + (size_t)bx1];
-                const McdVector v4 = inout->vecs[(size_t)by2 * old_nbx + (size_t)bx2];
-
-                const int64_t sx  = (int64_t)old_stepx;
-                const int64_t sy  = (int64_t)old_stepy;
-                const int64_t v1x = (int64_t)v1.x * sx + (int64_t)dx_old * (v2.x - v1.x);
-                const int64_t v1y = (int64_t)v1.y * sx + (int64_t)dx_old * (v2.y - v1.y);
-                const int64_t v2x = (int64_t)v3.x * sx + (int64_t)dx_old * (v4.x - v3.x);
-                const int64_t v2y = (int64_t)v3.y * sx + (int64_t)dx_old * (v4.y - v3.y);
-
-                vold.x = (int32_t)((v1x + ((int64_t)dy_old * (v2x - v1x)) / sy) / sx);
-                vold.y = (int32_t)((v1y + ((int64_t)dy_old * (v2y - v1y)) / sy) / sx);
-            } else {
-                const int32_t   pick_x = (dx_old * 2 < (int32_t)old_stepx) ? bx1 : bx2;
-                const int32_t   pick_y = (dy_old * 2 < (int32_t)old_stepy) ? by1 : by2;
-                const McdVector v      = inout->vecs[(size_t)pick_y * old_nbx + (size_t)pick_x];
-                vold.x                 = v.x;
-                vold.y                 = v.y;
-            }
-
-            vold.x          = me_rescale_to_pel(vold.x, old_lpel, log_pel);
-            vold.y          = me_rescale_to_pel(vold.y, old_lpel, log_pel);
-            lv.predictor    = me_clip_mv(&lv, vold);
-            lv.best_mv      = lv.predictor;
-            lv.best_mv.sad  = me_raw_sad(&lv, lv.predictor.x, lv.predictor.y);
-            lv.min_cost     = lv.best_mv.sad;
-
-            if (lv.best_mv.sad > thsad_scaled) {
-                me_refine(&lv);
-            }
-
-            const size_t dst_idx = (size_t)blky * nbx + (size_t)blkx;
-            nv[dst_idx].x        = lv.best_mv.x;
-            nv[dst_idx].y        = lv.best_mv.y;
-            nv[dst_idx].sad      = lv.best_mv.sad;
-            nv[dst_idx].sad_norm =
-                me_sad_to_norm(lv.best_mv.sad, (uint32_t)blk_area, chroma, cur->x_ss, cur->y_ss, cur->bitdepth);
-        }
+    if (workers && svt_mcd_pool_num_threads(workers) > 0u && nby >= 32u) {
+        svt_mcd_pool_parallel_for(workers, nby, 16u, mcd_recalc_row_worker, &jc);
+    } else {
+        mcd_recalc_row_worker(&jc, 0u, nby, 0u);
     }
 
     const int32_t thscd1 = dcfg ? dcfg->thscd1 : 400;
@@ -1769,6 +1857,7 @@ int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const M
     inout->n_blks_y     = nby;
     inout->scene_change = me_is_scene_change(
         inout->vecs, n_blks, blk_w, blk_h, chroma, cur->x_ss, cur->y_ss, cur->bitdepth, thscd1, thscd2);
+    inout->sad_bitdepth = cur->bitdepth;
 
 fail:
     if (pel_own) {
@@ -1776,6 +1865,385 @@ fail:
     }
     svt_mcd_buf_pool_release(bp, nv);
     return ret;
+}
+
+int svt_mcd_me_recalculate_cfg(const McdFrame* cur, const McdFrame* ref, const McdRecalcCfg* rcfg,
+                               const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdMeResult* inout) {
+    return svt_mcd_me_recalculate_cfg_ex(cur, ref, rcfg, dcfg, false, scratch, NULL, inout);
+}
+
+typedef struct McdInvJobCtx {
+    McdMeLevelCtx  base_lv;
+    const int32_t* seed_x;
+    const int32_t* seed_y;
+    const uint8_t* is_hole;
+    McdVector*     vecs;
+    uint32_t       step_x, step_y;
+    uint32_t       x_ss, y_ss, bitdepth;
+    int64_t        blk_area;
+    int64_t        lambda_lvl;
+    int64_t        refine_th_y;
+    int32_t        eff_st;
+    int32_t        base_sp;
+    bool           chroma;
+} McdInvJobCtx;
+
+static void mcd_inv_row_worker(void* ctx_ptr, uint32_t by_start, uint32_t by_end, uint32_t worker_id) {
+    (void)worker_id;
+    const McdInvJobCtx* jc     = (const McdInvJobCtx*)ctx_ptr;
+    McdMeLevelCtx       lv     = jc->base_lv;
+    const int32_t       hpad_s = (int32_t)lv.eff_hpad;
+    const int32_t       vpad_s = (int32_t)lv.eff_vpad;
+    const int32_t       ref_w  = (int32_t)lv.refp[0]->w;
+    const int32_t       ref_h  = (int32_t)lv.refp[0]->h;
+    const int32_t       esz    = lv.highbd ? 2 : 1;
+    const uint32_t      nbx    = lv.n_blks_x;
+    const uint32_t      blk_w  = lv.blk_w;
+    const uint32_t      blk_h  = lv.blk_h;
+
+    for (uint32_t blky = by_start; blky < by_end; ++blky) {
+        const int32_t y0 = (int32_t)(blky * jc->step_y);
+        lv.by_origin[0]  = y0;
+        if (jc->chroma) {
+            lv.by_origin[1] = y0 >> jc->y_ss;
+            lv.by_origin[2] = y0 >> jc->y_ss;
+        }
+        lv.dy_min = -((y0 + vpad_s) << lv.log_pel);
+        lv.dy_max = (ref_h + vpad_s - y0 - (int32_t)blk_h) << lv.log_pel;
+        if (lv.dy_max <= lv.dy_min) {
+            lv.dy_max = lv.dy_min + 1;
+        }
+
+        for (uint32_t blkx = 0; blkx < nbx; ++blkx) {
+            const size_t  idx = (size_t)blky * nbx + blkx;
+            const int32_t x0  = (int32_t)(blkx * jc->step_x);
+            lv.bx_origin[0]   = x0;
+            lv.cur_blk[0] = (const uint8_t*)lv.curp[0]->data +
+                ((ptrdiff_t)lv.by_origin[0] * lv.cur_stride[0] + lv.bx_origin[0]) * esz;
+            if (jc->chroma) {
+                lv.bx_origin[1] = x0 >> jc->x_ss;
+                lv.bx_origin[2] = x0 >> jc->x_ss;
+                lv.cur_blk[1]   = (const uint8_t*)lv.curp[1]->data +
+                    ((ptrdiff_t)lv.by_origin[1] * lv.cur_stride[1] + lv.bx_origin[1]) * esz;
+                lv.cur_blk[2]   = (const uint8_t*)lv.curp[2]->data +
+                    ((ptrdiff_t)lv.by_origin[2] * lv.cur_stride[2] + lv.bx_origin[2]) * esz;
+            }
+            lv.dx_min = -((x0 + hpad_s) << lv.log_pel);
+            lv.dx_max = (ref_w + hpad_s - x0 - (int32_t)blk_w) << lv.log_pel;
+            if (lv.dx_max <= lv.dx_min) {
+                lv.dx_max = lv.dx_min + 1;
+            }
+
+            const McdRawVec seed   = me_clip_mv(&lv, (McdRawVec){jc->seed_x[idx], jc->seed_y[idx], 0});
+            const int64_t   s_seed = (int64_t)me_eval_luma(&lv, seed.x, seed.y, 0);
+            lv.best_mv.x           = seed.x;
+            lv.best_mv.y           = seed.y;
+            lv.best_mv.sad         = s_seed;
+            lv.min_cost            = s_seed;
+
+            if (seed.x != 0 || seed.y != 0) {
+                const int64_t s_zero = (int64_t)me_eval_luma(&lv, 0, 0, (uint64_t)s_seed);
+                if (s_zero < s_seed) {
+                    lv.best_mv.x   = 0;
+                    lv.best_mv.y   = 0;
+                    lv.best_mv.sad = s_zero;
+                    lv.min_cost    = s_zero;
+                }
+            }
+
+            lv.predictor = lv.best_mv;
+            lv.lambda    = (blky == 0) ? 0 : jc->lambda_lvl;
+
+            if (jc->is_hole[idx] != 0 || lv.best_mv.sad > jc->refine_th_y) {
+                lv.search_type  = jc->eff_st;
+                lv.search_param = jc->is_hole[idx] ? 4 : me_imin(jc->base_sp, 2);
+                me_refine(&lv);
+            }
+            if (jc->chroma) {
+                lv.best_mv.sad += (int64_t)me_eval_chroma_plane(&lv, 1u, lv.best_mv.x, lv.best_mv.y, 0) +
+                    (int64_t)me_eval_chroma_plane(&lv, 2u, lv.best_mv.x, lv.best_mv.y, 0);
+            }
+
+            jc->vecs[idx].x   = lv.best_mv.x;
+            jc->vecs[idx].y   = lv.best_mv.y;
+            jc->vecs[idx].sad = lv.best_mv.sad;
+            jc->vecs[idx].sad_norm =
+                me_sad_to_norm(lv.best_mv.sad, (uint32_t)jc->blk_area, jc->chroma, jc->x_ss, jc->y_ss, jc->bitdepth);
+        }
+    }
+}
+
+static inline int32_t me_median4(int32_t a, int32_t b, int32_t c, int32_t d) {
+    int32_t t;
+    if (a > b) { t = a; a = b; b = t; }
+    if (c > d) { t = c; c = d; d = t; }
+    if (a > c) { t = a; a = c; c = t; }
+    if (b > d) { t = b; b = d; d = t; }
+    return (b + c) / 2;
+}
+
+int svt_mcd_me_invert_and_refine(const McdFrame* cur, const McdFrame* ref, const McdMeResult* fwd_res,
+                                 const McdAnalyseCfg* acfg, const McdRecalcCfg* last_rcfg, const McdDegrainCfg* dcfg,
+                                 McdBufPool* buf_pool, McdPool* workers, McdMeResult** out) {
+    McdMeResult* res      = NULL;
+    McdVector*   vecs     = NULL;
+    int32_t*     seed_x   = NULL;
+    int32_t*     seed_y   = NULL;
+    int64_t*     seed_sad = NULL;
+    uint8_t*     is_hole  = NULL;
+    McdPelSet*   pel      = NULL;
+    int          pel_own  = 0;
+    int          ret      = MCD_SUCCESS;
+
+    if (out) {
+        *out = NULL;
+    }
+    if (!cur || !ref || !fwd_res || !fwd_res->vecs || !out || !me_frames_ok(cur, ref)) {
+        return MCD_ERR_PARAM;
+    }
+
+    const uint32_t blk_w  = fwd_res->blk_w;
+    const uint32_t blk_h  = fwd_res->blk_h;
+    const uint32_t ov_x   = fwd_res->overlap;
+    const uint32_t ov_y   = fwd_res->overlap_v;
+    const uint32_t nbx    = fwd_res->n_blks_x;
+    const uint32_t nby    = fwd_res->n_blks_y;
+    const uint32_t step_x = blk_w - ov_x;
+    const uint32_t step_y = blk_h - ov_y;
+    const bool     satd   = last_rcfg ? (last_rcfg->satd && !(blk_w == 16u && blk_h == 2u))
+                                      : (acfg ? (acfg->satd && !(blk_w == 16u && blk_h == 2u)) : false);
+    const bool     chroma = (last_rcfg ? last_rcfg->chroma : (acfg ? acfg->chroma : true)) && (cur->num_planes == 3u);
+
+    if (!blk_w || !blk_h || !nbx || !nby || nbx > UINT32_MAX / nby || step_x == 0 || step_y == 0) {
+        return MCD_ERR_PARAM;
+    }
+    const uint32_t n_blks = nbx * nby;
+
+    res      = (McdMeResult*)calloc(1, sizeof(*res));
+    vecs     = (McdVector*)svt_mcd_buf_pool_acquire(buf_pool, (size_t)n_blks * sizeof(*vecs));
+    seed_x   = (int32_t*)svt_mcd_buf_pool_acquire(buf_pool, (size_t)n_blks * sizeof(*seed_x));
+    seed_y   = (int32_t*)svt_mcd_buf_pool_acquire(buf_pool, (size_t)n_blks * sizeof(*seed_y));
+    seed_sad = (int64_t*)svt_mcd_buf_pool_acquire(buf_pool, (size_t)n_blks * sizeof(*seed_sad));
+    is_hole  = (uint8_t*)svt_mcd_buf_pool_acquire(buf_pool, (size_t)n_blks * sizeof(*is_hole));
+    if (!res || !vecs || !seed_x || !seed_y || !seed_sad || !is_hole) {
+        ret = MCD_ERR_NOMEM;
+        goto fail;
+    }
+
+    const uint32_t pyr_hp_y   = svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 0u);
+    const uint32_t pyr_vp_y   = svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 0u);
+    const uint32_t hpad_req   = pyr_hp_y > 0u ? pyr_hp_y : 16u;
+    const uint32_t vpad_req   = pyr_vp_y > 0u ? pyr_vp_y : 16u;
+    bool           pel_chroma = false;
+    pel = me_get_ref_pel(ref, hpad_req, vpad_req, chroma ? cur->num_planes : 1u, &pel_own, &pel_chroma);
+    if (!pel) {
+        ret = MCD_ERR_NOMEM;
+        goto fail;
+    }
+    const uint32_t pel_val  = svt_mcd_pelset_pel(pel);
+    const uint32_t log_pel  = me_log2u(pel_val);
+    const uint32_t fwd_pel  = (fwd_res->pel == 1u || fwd_res->pel == 2u || fwd_res->pel == 4u) ? fwd_res->pel : 2u;
+    const uint32_t fwd_lpel = me_log2u(fwd_pel);
+    const int32_t  half_pel = (int32_t)(fwd_pel >> 1);
+
+    // Phase 1: deterministic scatter-invert + single-pass hole fill
+    for (uint32_t i = 0; i < n_blks; ++i) {
+        seed_sad[i] = INT64_MAX;
+        seed_x[i]   = 0;
+        seed_y[i]   = 0;
+        is_hole[i]  = 1u;
+    }
+    for (uint32_t by = 0; by < nby; ++by) {
+        for (uint32_t bx = 0; bx < nbx; ++bx) {
+            const McdVector mv = fwd_res->vecs[(size_t)by * nbx + bx];
+            const int32_t   dx = (mv.x >= 0) ? ((mv.x + half_pel) >> fwd_lpel) : -((-mv.x + half_pel) >> fwd_lpel);
+            const int32_t   dy = (mv.y >= 0) ? ((mv.y + half_pel) >> fwd_lpel) : -((-mv.y + half_pel) >> fwd_lpel);
+            const int32_t   px = (int32_t)(bx * step_x) + dx + (int32_t)(step_x >> 1);
+            const int32_t   py = (int32_t)(by * step_y) + dy + (int32_t)(step_y >> 1);
+            const int32_t   tbx =
+                (px >= 0) ? (px / (int32_t)step_x) : -((-px + (int32_t)step_x - 1) / (int32_t)step_x);
+            const int32_t tby =
+                (py >= 0) ? (py / (int32_t)step_y) : -((-py + (int32_t)step_y - 1) / (int32_t)step_y);
+            if (tbx >= 0 && tbx < (int32_t)nbx && tby >= 0 && tby < (int32_t)nby) {
+                const size_t tidx = (size_t)tby * nbx + (size_t)tbx;
+                if (mv.sad < seed_sad[tidx]) {
+                    seed_sad[tidx] = mv.sad;
+                    seed_x[tidx]   = -me_rescale_to_pel(mv.x, fwd_lpel, log_pel);
+                    seed_y[tidx]   = -me_rescale_to_pel(mv.y, fwd_lpel, log_pel);
+                    is_hole[tidx]  = 0u;
+                }
+            }
+        }
+    }
+    for (uint32_t by = 0; by < nby; ++by) {
+        for (uint32_t bx = 0; bx < nbx; ++bx) {
+            const size_t idx = (size_t)by * nbx + bx;
+            if (is_hole[idx] == 0u) {
+                continue;
+            }
+            int32_t nx[4], ny[4];
+            int32_t cnt = 0;
+            if (bx > 0u && is_hole[idx - 1u] == 0u) {
+                nx[cnt] = seed_x[idx - 1u];
+                ny[cnt] = seed_y[idx - 1u];
+                ++cnt;
+            }
+            if (bx + 1u < nbx && is_hole[idx + 1u] == 0u) {
+                nx[cnt] = seed_x[idx + 1u];
+                ny[cnt] = seed_y[idx + 1u];
+                ++cnt;
+            }
+            if (by > 0u && is_hole[idx - nbx] == 0u) {
+                nx[cnt] = seed_x[idx - nbx];
+                ny[cnt] = seed_y[idx - nbx];
+                ++cnt;
+            }
+            if (by + 1u < nby && is_hole[idx + nbx] == 0u) {
+                nx[cnt] = seed_x[idx + nbx];
+                ny[cnt] = seed_y[idx + nbx];
+                ++cnt;
+            }
+            if (cnt == 1) {
+                seed_x[idx] = nx[0];
+                seed_y[idx] = ny[0];
+            } else if (cnt == 2) {
+                seed_x[idx] = (nx[0] + nx[1]) / 2;
+                seed_y[idx] = (ny[0] + ny[1]) / 2;
+            } else if (cnt == 3) {
+                seed_x[idx] = me_median3(nx[0], nx[1], nx[2]);
+                seed_y[idx] = me_median3(ny[0], ny[1], ny[2]);
+            } else if (cnt == 4) {
+                seed_x[idx] = me_median4(nx[0], nx[1], nx[2], nx[3]);
+                seed_y[idx] = me_median4(ny[0], ny[1], ny[2], ny[3]);
+            }
+        }
+    }
+
+    // Phase 2: parallel level-0 evaluation and selective refinement
+    const int32_t pixel_max  = (1 << cur->bitdepth) - 1;
+    const int64_t blk_area   = (int64_t)blk_w * (int64_t)blk_h;
+    const int32_t mvlambda   = last_rcfg ? last_rcfg->mvlambda : (acfg ? acfg->mvlambda : 1000);
+    int64_t       lambda_raw = (int64_t)mvlambda * blk_area / 64;
+    lambda_raw               = (int64_t)((double)lambda_raw * (double)pixel_max / 255.0 + 0.5);
+    const int64_t lambda_lvl = lambda_raw / (int64_t)(pel_val * pel_val);
+
+    const int32_t ref_th_base = last_rcfg ? last_rcfg->thsad : (dcfg ? (dcfg->thsad[0] / 2) : 200);
+    int64_t       refine_th_y = (int64_t)((double)ref_th_base * (double)pixel_max / 255.0 + 0.5) * blk_area / 64;
+    if (!last_rcfg && refine_th_y < 1) {
+        refine_th_y = 1;
+    }
+
+    const int32_t base_st = last_rcfg ? last_rcfg->search : (acfg ? acfg->search : MCD_SEARCH_HEX2);
+    const int32_t eff_st =
+        (base_st == MCD_SEARCH_HORIZONTAL || base_st == MCD_SEARCH_VERTICAL) ? base_st : MCD_SEARCH_HEX2;
+    const int32_t base_sp = last_rcfg ? me_imax(last_rcfg->searchparam, 1) : (acfg ? me_imax(acfg->searchparam, 1) : 2);
+
+    McdInvJobCtx jc;
+    memset(&jc, 0, sizeof(jc));
+    McdMeLevelCtx* lv = &jc.base_lv;
+    for (uint32_t p = 0; p < cur->num_planes; ++p) {
+        lv->curp[p] = svt_mcd_pyramid_get((const McdPyramid*)cur->pyr, p, 0u);
+        lv->refp[p] = svt_mcd_pyramid_get((const McdPyramid*)ref->pyr, p, 0u);
+    }
+    lv->ref_pel        = pel;
+    lv->pel_has_chroma = pel_chroma;
+    lv->highbd         = (cur->bitdepth > 8u);
+    lv->chroma         = false;
+    lv->use_satd       = satd;
+    lv->blk_w          = blk_w;
+    lv->blk_h          = blk_h;
+    lv->ov_x           = ov_x;
+    lv->ov_y           = ov_y;
+    lv->bw_c           = (uint32_t)me_imax(1, (int32_t)(blk_w >> cur->x_ss));
+    lv->bh_c           = (uint32_t)me_imax(1, (int32_t)(blk_h >> cur->y_ss));
+    lv->n_blks_x       = nbx;
+    lv->n_blks_y       = nby;
+    lv->pel            = pel_val;
+    lv->log_pel        = log_pel;
+    lv->x_ss           = cur->x_ss;
+    lv->y_ss           = cur->y_ss;
+    lv->eff_hpad       = svt_mcd_pelset_plane_hpad(pel, 0u);
+    lv->eff_vpad       = svt_mcd_pelset_plane_vpad(pel, 0u);
+    if (chroma) {
+        lv->eff_hpad_c = pel_chroma ? svt_mcd_pelset_plane_hpad(pel, 1u)
+                                    : svt_mcd_pyramid_plane_hpad((const McdPyramid*)ref->pyr, 1u);
+        lv->eff_vpad_c = pel_chroma ? svt_mcd_pelset_plane_vpad(pel, 1u)
+                                    : svt_mcd_pyramid_plane_vpad((const McdPyramid*)ref->pyr, 1u);
+    }
+    lv->penalty_new  = last_rcfg ? last_rcfg->pnew : (acfg ? acfg->pnew : 25);
+    lv->search_type  = eff_st;
+    lv->search_param = base_sp;
+    lv->sad_y_u8     = satd ? svt_mcd_simd_satd_u8u8 : svt_mcd_simd_sad_u8u8;
+    lv->sad_y_u16 =
+        satd ? (cur->bitdepth <= 10u ? svt_mcd_simd_satd_u10u10 : svt_mcd_simd_satd_u16u16) : svt_mcd_simd_sad_u16u16;
+    lv->sad_c_u8  = svt_mcd_simd_sad_u8u8;
+    lv->sad_c_u16 = svt_mcd_simd_sad_u16u16;
+    for (uint32_t p = 0; p < cur->num_planes; ++p) {
+        lv->cur_stride[p] = (int32_t)lv->curp[p]->stride;
+    }
+    svt_mcd_pelset_get_view(lv->ref_pel, 0u, &lv->ref_view[0]);
+    lv->ref_bounds[0] = mcd_pelview_bounds(&lv->ref_view[0], lv->blk_w, lv->blk_h, lv->eff_hpad, lv->eff_vpad);
+    if (lv->pel_has_chroma && cur->num_planes >= 3u) {
+        svt_mcd_pelset_get_view(lv->ref_pel, 1u, &lv->ref_view[1]);
+        svt_mcd_pelset_get_view(lv->ref_pel, 2u, &lv->ref_view[2]);
+        lv->ref_bounds[1] = mcd_pelview_bounds(&lv->ref_view[1], lv->bw_c, lv->bh_c, lv->eff_hpad_c, lv->eff_vpad_c);
+        lv->ref_bounds[2] = mcd_pelview_bounds(&lv->ref_view[2], lv->bw_c, lv->bh_c, lv->eff_hpad_c, lv->eff_vpad_c);
+    }
+
+    jc.seed_x      = seed_x;
+    jc.seed_y      = seed_y;
+    jc.is_hole     = is_hole;
+    jc.vecs        = vecs;
+    jc.step_x      = step_x;
+    jc.step_y      = step_y;
+    jc.x_ss        = cur->x_ss;
+    jc.y_ss        = cur->y_ss;
+    jc.bitdepth    = cur->bitdepth;
+    jc.blk_area    = blk_area;
+    jc.lambda_lvl  = lambda_lvl;
+    jc.refine_th_y = refine_th_y;
+    jc.eff_st      = eff_st;
+    jc.base_sp     = base_sp;
+    jc.chroma      = chroma;
+
+    if (workers && svt_mcd_pool_num_threads(workers) > 0u && nby >= 32u) {
+        svt_mcd_pool_parallel_for(workers, nby, 16u, mcd_inv_row_worker, &jc);
+    } else {
+        mcd_inv_row_worker(&jc, 0u, nby, 0u);
+    }
+
+    const int32_t thscd1 = dcfg ? dcfg->thscd1 : 400;
+    const float   thscd2 = dcfg ? dcfg->thscd2 : 51.0f;
+
+    res->blk_w        = blk_w;
+    res->blk_h        = blk_h;
+    res->overlap      = ov_x;
+    res->overlap_v    = ov_y;
+    res->pel          = pel_val;
+    res->chroma       = chroma;
+    res->n_blks_x     = nbx;
+    res->n_blks_y     = nby;
+    res->vecs         = vecs;
+    res->scene_change = me_is_scene_change(vecs, n_blks, blk_w, blk_h, chroma, cur->x_ss, cur->y_ss, cur->bitdepth, thscd1, thscd2);
+    res->pool         = buf_pool;
+    res->sad_bitdepth = cur->bitdepth;
+    vecs              = NULL;
+
+fail:
+    if (pel_own) {
+        svt_mcd_pelset_destroy(&pel);
+    }
+    svt_mcd_buf_pool_release(buf_pool, is_hole);
+    svt_mcd_buf_pool_release(buf_pool, seed_sad);
+    svt_mcd_buf_pool_release(buf_pool, seed_y);
+    svt_mcd_buf_pool_release(buf_pool, seed_x);
+    svt_mcd_buf_pool_release(buf_pool, vecs);
+    if (ret != MCD_SUCCESS) {
+        free(res);
+        return ret;
+    }
+    *out = res;
+    return MCD_SUCCESS;
 }
 
 

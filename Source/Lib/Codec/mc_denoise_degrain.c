@@ -1106,11 +1106,13 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
         }
     }
 
-    const bool    chroma_sad = results[0]->chroma && (n_planes == 3u);
-    const double  thscd_scale =
+    const bool     chroma_sad = results[0]->chroma && (n_planes == 3u);
+    const uint32_t sad_bd     = (results[0]->sad_bitdepth >= 8u && results[0]->sad_bitdepth <= 12u) ? results[0]->sad_bitdepth : bd;
+    const uint32_t sad_pmax   = (1u << sad_bd) - 1u;
+    const double   thscd_scale =
         ((double)blk_w * (double)blk_h / 64.0) *
         (chroma_sad ? (1.0 + 2.0 / (double)((1u << center->x_ss) * (1u << center->y_ss))) : 1.0) *
-        ((double)pmax / 255.0);
+        ((double)sad_pmax / 255.0);
 
     int64_t thsad_r[MCD_MAX_REFS][3];
     for (uint32_t p = 0; p < 3u; ++p) {
@@ -1296,7 +1298,7 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
             const uint32_t p          = active_planes[i];
             const uint32_t active_nby = pctx[p].active_nby;
             uint32_t       n_st       = 1u;
-            if (workers && nt > 0u && act_frames < 2u && active_nby >= 32u) {
+            if (workers && nt > 0u && act_frames < nt && active_nby >= 32u) {
                 n_st = active_nby / 32u;
                 if (n_st > nt) {
                     n_st = nt;
