@@ -122,6 +122,187 @@ static bool mcd_mvu_is_scene_change(const McdMeResult* g, int32_t thscd1, float 
     return (float)changed > th2;
 }
 
+static const McdPlane* mcd_coarse_luma_plane(const McdFrame* f, uint32_t max_lvl) {
+    if (f->pyr_valid && f->pyr && max_lvl > 0u) {
+        const McdPyramid* pyr  = (const McdPyramid*)f->pyr;
+        uint32_t          pick = max_lvl - 1u;
+        for (uint32_t lvl = 0u; lvl < max_lvl; ++lvl) {
+            const McdPlane* pl = svt_mcd_pyramid_get(pyr, 0u, lvl);
+            if (pl && pl->w <= 128u && pl->h <= 128u) {
+                pick = lvl;
+                break;
+            }
+        }
+        return svt_mcd_pyramid_get(pyr, 0u, pick);
+    }
+    return &f->planes[0];
+}
+
+bool svt_mcd_coarse_is_scene_change(const McdFrame* a, const McdFrame* b) {
+    if (!a || !b || a->bitdepth != b->bitdepth || a->bitdepth < 8u || a->bitdepth > 12u) {
+        return false;
+    }
+
+    uint32_t max_lvl = 0u;
+    if (a->pyr_valid && a->pyr && b->pyr_valid && b->pyr) {
+        const uint32_t la = svt_mcd_pyramid_levels((const McdPyramid*)a->pyr);
+        const uint32_t lb = svt_mcd_pyramid_levels((const McdPyramid*)b->pyr);
+        max_lvl           = la < lb ? la : lb;
+    }
+
+    const McdPlane* pa = mcd_coarse_luma_plane(a, max_lvl);
+    const McdPlane* pb = mcd_coarse_luma_plane(b, max_lvl);
+    if (!pa || !pb || !pa->data || !pb->data || pa->w != pb->w || pa->h != pb->h || pa->highbd != pb->highbd ||
+        pa->w < 2u || pa->h < 2u) {
+        return false;
+    }
+
+    const uint32_t bd      = a->bitdepth;
+    const uint32_t pmax    = (1u << bd) - 1u;
+    const double   scale8  = (double)pmax / 255.0;
+    const uint32_t w       = pa->w;
+    const uint32_t h       = pa->h;
+    const uint32_t step_x  = (w > 128u) ? ((w + 127u) / 128u) : 1u;
+    const uint32_t step_y  = (h > 128u) ? ((h + 127u) / 128u) : 1u;
+    const uint32_t sw      = (w + step_x - 1u) / step_x;
+    const uint32_t sh      = (h + step_y - 1u) / step_y;
+    const bool     highbd  = pa->highbd;
+
+    // Constant dark letterbox bar thresholds (scaled from 8-bit)
+    const uint32_t bar_range = (uint32_t)(2.0 * scale8 + 0.5);
+    const double   bar_diff  = 1.0 * scale8;
+    const double   bar_luma  = 24.0 * scale8;
+
+    uint32_t hist_a[32] = {0};
+    uint32_t hist_b[32] = {0};
+    double   sum_a      = 0.0;
+    double   sum_b      = 0.0;
+    double   sum_a2     = 0.0;
+    double   sum_b2     = 0.0;
+    double   sum_ab     = 0.0;
+    double   sum_abs    = 0.0;
+    uint32_t act_rows   = 0u;
+    uint64_t act_cnt    = 0u;
+
+    for (uint32_t y = 0u; y < h; y += step_y) {
+        uint32_t min_a = pmax, max_a = 0u, rsum_a = 0u;
+        uint32_t min_b = pmax, max_b = 0u, rsum_b = 0u;
+
+        if (!highbd) {
+            const uint8_t* ra = (const uint8_t*)pa->data + (size_t)y * pa->stride;
+            const uint8_t* rb = (const uint8_t*)pb->data + (size_t)y * pb->stride;
+            for (uint32_t x = 0u; x < w; x += step_x) {
+                const uint32_t va = ra[x];
+                const uint32_t vb = rb[x];
+                if (va < min_a) min_a = va;
+                if (va > max_a) max_a = va;
+                if (vb < min_b) min_b = vb;
+                if (vb > max_b) max_b = vb;
+                rsum_a += va;
+                rsum_b += vb;
+            }
+        } else {
+            const uint16_t* ra = (const uint16_t*)pa->data + (size_t)y * pa->stride;
+            const uint16_t* rb = (const uint16_t*)pb->data + (size_t)y * pb->stride;
+            for (uint32_t x = 0u; x < w; x += step_x) {
+                const uint32_t va = ra[x] <= pmax ? ra[x] : pmax;
+                const uint32_t vb = rb[x] <= pmax ? rb[x] : pmax;
+                if (va < min_a) min_a = va;
+                if (va > max_a) max_a = va;
+                if (vb < min_b) min_b = vb;
+                if (vb > max_b) max_b = vb;
+                rsum_a += va;
+                rsum_b += vb;
+            }
+        }
+
+        const double rmean_a = (double)rsum_a / (double)sw;
+        const double rmean_b = (double)rsum_b / (double)sw;
+        if ((max_a - min_a) <= bar_range && (max_b - min_b) <= bar_range && fabs(rmean_a - rmean_b) <= bar_diff &&
+            rmean_a < bar_luma && rmean_b < bar_luma) {
+            continue; // skip constant dark letterbox row
+        }
+
+        ++act_rows;
+        act_cnt += sw;
+        sum_a += (double)rsum_a;
+        sum_b += (double)rsum_b;
+
+        if (!highbd) {
+            const uint8_t* ra = (const uint8_t*)pa->data + (size_t)y * pa->stride;
+            const uint8_t* rb = (const uint8_t*)pb->data + (size_t)y * pb->stride;
+            for (uint32_t x = 0u; x < w; x += step_x) {
+                const uint32_t va = ra[x];
+                const uint32_t vb = rb[x];
+                const double   da = (double)va;
+                const double   db = (double)vb;
+                sum_a2 += da * da;
+                sum_b2 += db * db;
+                sum_ab += da * db;
+                sum_abs += (va >= vb) ? (double)(va - vb) : (double)(vb - va);
+                ++hist_a[(va * 32u) >> bd];
+                ++hist_b[(vb * 32u) >> bd];
+            }
+        } else {
+            const uint16_t* ra = (const uint16_t*)pa->data + (size_t)y * pa->stride;
+            const uint16_t* rb = (const uint16_t*)pb->data + (size_t)y * pb->stride;
+            for (uint32_t x = 0u; x < w; x += step_x) {
+                const uint32_t va = ra[x] <= pmax ? ra[x] : pmax;
+                const uint32_t vb = rb[x] <= pmax ? rb[x] : pmax;
+                const double   da = (double)va;
+                const double   db = (double)vb;
+                sum_a2 += da * da;
+                sum_b2 += db * db;
+                sum_ab += da * db;
+                sum_abs += (va >= vb) ? (double)(va - vb) : (double)(vb - va);
+                ++hist_a[(va * 32u) >> bd];
+                ++hist_b[(vb * 32u) >> bd];
+            }
+        }
+    }
+
+    const uint32_t min_rows = sh < 4u ? sh : 4u;
+    if (act_rows < min_rows || act_cnt == 0u) {
+        return false;
+    }
+
+    const double inv_n  = 1.0 / (double)act_cnt;
+    const double mean_a = sum_a * inv_n;
+    const double mean_b = sum_b * inv_n;
+    const double var_a  = sum_a2 * inv_n - mean_a * mean_a;
+    const double var_b  = sum_b2 * inv_n - mean_b * mean_b;
+    const double sa     = var_a > 0.0 ? sqrt(var_a) : 0.0;
+    const double sb     = var_b > 0.0 ? sqrt(var_b) : 0.0;
+    const double cov    = sum_ab * inv_n - mean_a * mean_b;
+    const double mad    = sum_abs * inv_n;
+
+    const double sigma_floor = 8.0 * scale8;
+    double       sigma       = 0.5 * (sa + sb);
+    if (sigma < sigma_floor) {
+        sigma = sigma_floor;
+    }
+    const double nmad      = mad / sigma;
+    const bool   ncc_valid = (sa > 2.0 * scale8 && sb > 2.0 * scale8);
+    const double ncc       = ncc_valid ? (cov / (sa * sb)) : 1.0;
+
+    uint64_t hist_diff = 0u;
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        hist_diff += (hist_a[i] >= hist_b[i]) ? (uint64_t)(hist_a[i] - hist_b[i]) : (uint64_t)(hist_b[i] - hist_a[i]);
+    }
+    const double hl1 = 0.5 * (double)hist_diff * inv_n;
+
+    if (ncc_valid && ncc < 0.68 && nmad > 0.50) {
+        return true;
+    }
+    if (ncc_valid && ncc < 0.45 && nmad > 0.35) {
+        return true;
+    }
+    if (nmad > 0.85 && hl1 > 0.45) {
+        return true;
+    }
+    return false;
+}
+
 static inline void mcd_mvu_normalise_weights(uint16_t* wsrc_out, uint16_t* wrefs, uint32_t n_refs) {
     int32_t wsrc = 256;
     int32_t wsum = 256 + 1;

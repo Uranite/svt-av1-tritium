@@ -13,6 +13,7 @@
 /* mcd_scene_change_decision contract matches MVUtensils strict > (sum > th2): 100% disables SCD; 0% needs >=1 block */
 
 #include <stdint.h>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -65,6 +66,63 @@ TEST(McDenoiseSceneChange, EmptyGridIsNotASceneChange) {
     EXPECT_EQ(0, mcd_scene_change_decision(0, 0, 0));
     EXPECT_EQ(0, mcd_scene_change_decision(0, 0, 51));
     EXPECT_EQ(0, mcd_scene_change_decision(0, 0, 100));
+}
+
+namespace {
+McdFrame make_luma_frame_u16(std::vector<uint16_t>& buf, uint32_t w, uint32_t h, uint32_t bd) {
+    McdFrame f{};
+    f.num_planes        = 1u;
+    f.bitdepth          = bd;
+    f.planes[0].w       = w;
+    f.planes[0].h       = h;
+    f.planes[0].stride  = w;
+    f.planes[0].highbd  = true;
+    f.planes[0].data    = buf.data();
+    return f;
+}
+} // namespace
+
+TEST(McDenoiseSceneChange, CoarseScdDetectsDarkHdrCutAndIsSymmetric) {
+    const uint32_t        w = 96, h = 40;
+    std::vector<uint16_t> a(w * h), b(w * h), a_noisy(w * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            // Scene A: dark HDR gradient bright on left, dark on right (10-bit [64..200])
+            const uint16_t va = (uint16_t)(64u + ((w - 1u - x) * 136u) / w);
+            // Scene B: dark HDR gradient bright on bottom-right, dark on top-left
+            const uint16_t vb = (uint16_t)(64u + (y * 120u) / h);
+            a[y * w + x]      = va;
+            b[y * w + x]      = vb;
+            a_noisy[y * w + x] = (uint16_t)(va + (((x * 7u + y * 13u) & 7u)));
+        }
+    }
+    const McdFrame fa  = make_luma_frame_u16(a, w, h, 10u);
+    const McdFrame fb  = make_luma_frame_u16(b, w, h, 10u);
+    const McdFrame fan = make_luma_frame_u16(a_noisy, w, h, 10u);
+
+    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fa, &fa));
+    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fa, &fan));
+    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fa, &fb));
+    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fb, &fa));
+}
+
+TEST(McDenoiseSceneChange, CoarseScdHandlesLetterboxAndBlackToScene) {
+    const uint32_t        w = 96, h = 60, bar = 12;
+    std::vector<uint16_t> a(w * h, 64u), b(w * h, 64u), black(w * h, 64u);
+    for (uint32_t y = bar; y < h - bar; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            a[y * w + x] = (uint16_t)(64u + ((x < w / 2u) ? 140u : 10u));
+            b[y * w + x] = (uint16_t)(64u + ((y < h / 2u) ? 140u : 10u));
+        }
+    }
+    const McdFrame fa = make_luma_frame_u16(a, w, h, 10u);
+    const McdFrame fb = make_luma_frame_u16(b, w, h, 10u);
+    const McdFrame fk = make_luma_frame_u16(black, w, h, 10u);
+
+    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fa, &fb));
+    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fk, &fa));
+    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fa, &fk));
+    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fk, &fk));
 }
 
 }  // namespace

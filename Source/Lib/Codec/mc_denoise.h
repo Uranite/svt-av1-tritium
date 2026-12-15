@@ -218,6 +218,9 @@ typedef struct McdOverlapCache McdOverlapCache;
 int                            svt_mcd_overlap_cache_create(McdOverlapCache** out);
 void                           svt_mcd_overlap_cache_destroy(McdOverlapCache** c);
 
+// symmetric, scale-invariant coarse-pyramid luma scene-change detector (letterbox-aware); handles dark/HDR/4K cuts where hierarchical ME defeats thscd1/thscd2
+bool svt_mcd_coarse_is_scene_change(const McdFrame* a, const McdFrame* b);
+
 // temporal degrain of center vs n_refs; per-block mvutensils weight 256*(1-r^2)/(1+r^2), 0 on scene change; raised-cosine^2 overlap grid sums 2048; limit clamps |out-src|; dst must not alias the ref planes it reads, and may alias center only after refs' pel are built
 int svt_mcd_degrain_frame(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                           uint32_t n_refs, const McdConfig* cfg, McdPlane* dst_planes);
