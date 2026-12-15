@@ -194,6 +194,7 @@ typedef struct McdMeResult {
     McdVector* vecs; // n_blks_x*n_blks_y, row-major
     bool       scene_change;
     void*      pool; // optional McdBufPool* owning vecs
+    uint32_t   sad_bitdepth; // 0 = inherit center->bitdepth
 } McdMeResult;
 
 int svt_mcd_me_analyze(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdConfig* cfg,
