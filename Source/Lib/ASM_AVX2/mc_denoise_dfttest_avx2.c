@@ -128,13 +128,91 @@ static inline void mcd_fft16_avx2(float* re, float* im, const struct McdDftCtx* 
     }
 }
 
+static inline void mcd_fft16_real_avx2(float* re, float* im, const struct McdDftCtx* ctx, uint32_t stride) {
+    const __m256 wr4 = _mm256_set1_ps(ctx->twr[4]);
+    const __m256 wi4 = _mm256_set1_ps(ctx->twi[4]);
+    float        tmp_re[MCD_DFT_N * MCD_AVX2_DFT_LANES];
+    float        tmp_im[MCD_DFT_N * MCD_AVX2_DFT_LANES];
+
+    // Pass A (im == 0 on input): fuse bit-reversal load + Stage 1 + Stage 2 into contiguous scratch
+    for (uint32_t g = 0; g < 4u; ++g) {
+        const uint32_t i0 = ctx->brev[4u * g + 0u];
+        const uint32_t i1 = ctx->brev[4u * g + 1u];
+        const uint32_t i2 = ctx->brev[4u * g + 2u];
+        const uint32_t i3 = ctx->brev[4u * g + 3u];
+        const __m256   r0 = _mm256_loadu_ps(re + i0 * stride);
+        const __m256   r1 = _mm256_loadu_ps(re + i1 * stride);
+        const __m256   r2 = _mm256_loadu_ps(re + i2 * stride);
+        const __m256   r3 = _mm256_loadu_ps(re + i3 * stride);
+
+        const __m256 a0 = _mm256_add_ps(r0, r1);
+        const __m256 a1 = _mm256_sub_ps(r0, r1);
+        const __m256 a2 = _mm256_add_ps(r2, r3);
+        const __m256 a3 = _mm256_sub_ps(r2, r3);
+
+        const __m256 tr4 = _mm256_mul_ps(a3, wr4);
+        const __m256 ti4 = _mm256_mul_ps(a3, wi4);
+        const __m256 z   = _mm256_setzero_ps();
+
+        _mm256_storeu_ps(tmp_re + (4u * g + 0u) * MCD_AVX2_DFT_LANES, _mm256_add_ps(a0, a2));
+        _mm256_storeu_ps(tmp_re + (4u * g + 1u) * MCD_AVX2_DFT_LANES, _mm256_add_ps(a1, tr4));
+        _mm256_storeu_ps(tmp_re + (4u * g + 2u) * MCD_AVX2_DFT_LANES, _mm256_sub_ps(a0, a2));
+        _mm256_storeu_ps(tmp_re + (4u * g + 3u) * MCD_AVX2_DFT_LANES, _mm256_sub_ps(a1, tr4));
+        _mm256_storeu_ps(tmp_im + (4u * g + 0u) * MCD_AVX2_DFT_LANES, z);
+        _mm256_storeu_ps(tmp_im + (4u * g + 1u) * MCD_AVX2_DFT_LANES, ti4);
+        _mm256_storeu_ps(tmp_im + (4u * g + 2u) * MCD_AVX2_DFT_LANES, z);
+        _mm256_storeu_ps(tmp_im + (4u * g + 3u) * MCD_AVX2_DFT_LANES, _mm256_sub_ps(z, ti4));
+    }
+
+    // Pass B: fuse Stage 3 (len=8) + Stage 4 (len=16) in registers
+    for (uint32_t k = 0; k < 4u; ++k) {
+        __m256       r0  = _mm256_loadu_ps(tmp_re + (k + 0u) * MCD_AVX2_DFT_LANES);
+        __m256       r1  = _mm256_loadu_ps(tmp_re + (k + 4u) * MCD_AVX2_DFT_LANES);
+        __m256       r2  = _mm256_loadu_ps(tmp_re + (k + 8u) * MCD_AVX2_DFT_LANES);
+        __m256       r3  = _mm256_loadu_ps(tmp_re + (k + 12u) * MCD_AVX2_DFT_LANES);
+        __m256       x0  = _mm256_loadu_ps(tmp_im + (k + 0u) * MCD_AVX2_DFT_LANES);
+        __m256       x1  = _mm256_loadu_ps(tmp_im + (k + 4u) * MCD_AVX2_DFT_LANES);
+        __m256       x2  = _mm256_loadu_ps(tmp_im + (k + 8u) * MCD_AVX2_DFT_LANES);
+        __m256       x3  = _mm256_loadu_ps(tmp_im + (k + 12u) * MCD_AVX2_DFT_LANES);
+        const __m256 wr2 = _mm256_set1_ps(ctx->twr[k * 2u]);
+        const __m256 wi2 = _mm256_set1_ps(ctx->twi[k * 2u]);
+        const __m256 wr1 = _mm256_set1_ps(ctx->twr[k]);
+        const __m256 wi1 = _mm256_set1_ps(ctx->twi[k]);
+        const __m256 wr5 = _mm256_set1_ps(ctx->twr[k + 4u]);
+        const __m256 wi5 = _mm256_set1_ps(ctx->twi[k + 4u]);
+
+        mcd_fft16_butterfly(&r0, &x0, &r1, &x1, wr2, wi2);
+        mcd_fft16_butterfly(&r2, &x2, &r3, &x3, wr2, wi2);
+        mcd_fft16_butterfly(&r0, &x0, &r2, &x2, wr1, wi1);
+        mcd_fft16_butterfly(&r1, &x1, &r3, &x3, wr5, wi5);
+
+        _mm256_storeu_ps(re + (k + 0u) * stride, r0);
+        _mm256_storeu_ps(re + (k + 4u) * stride, r1);
+        _mm256_storeu_ps(re + (k + 8u) * stride, r2);
+        _mm256_storeu_ps(re + (k + 12u) * stride, r3);
+        _mm256_storeu_ps(im + (k + 0u) * stride, x0);
+        _mm256_storeu_ps(im + (k + 4u) * stride, x1);
+        _mm256_storeu_ps(im + (k + 8u) * stride, x2);
+        _mm256_storeu_ps(im + (k + 12u) * stride, x3);
+    }
+}
+
 static inline void mcd_fft2d_avx2(float* re, float* im, const struct McdDftCtx* ctx, int inverse) {
-    for (uint32_t y = 0; y < MCD_DFT_N; y++) {
-        mcd_fft16_avx2(re + y * MCD_DFT_N * MCD_AVX2_DFT_LANES,
-                       im + y * MCD_DFT_N * MCD_AVX2_DFT_LANES,
-                       ctx,
-                       inverse,
-                       MCD_AVX2_DFT_LANES);
+    if (!inverse) {
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            mcd_fft16_real_avx2(re + y * MCD_DFT_N * MCD_AVX2_DFT_LANES,
+                                im + y * MCD_DFT_N * MCD_AVX2_DFT_LANES,
+                                ctx,
+                                MCD_AVX2_DFT_LANES);
+        }
+    } else {
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            mcd_fft16_avx2(re + y * MCD_DFT_N * MCD_AVX2_DFT_LANES,
+                           im + y * MCD_DFT_N * MCD_AVX2_DFT_LANES,
+                           ctx,
+                           1,
+                           MCD_AVX2_DFT_LANES);
+        }
     }
     for (uint32_t x = 0; x < MCD_DFT_N; x++) {
         mcd_fft16_avx2(
@@ -161,6 +239,21 @@ static inline void mcd_transpose4x8_avx2(const float* p, __m256* c0, __m256* c1,
     *c3             = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(3, 2, 3, 2));
 }
 
+static inline void mcd_transpose4x8_step8_avx2(const float* p, __m256* c0, __m256* c1, __m256* c2, __m256* c3) {
+    const __m256 L0 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(p + 0)), _mm_loadu_ps(p + 32), 1);
+    const __m256 L1 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(p + 8)), _mm_loadu_ps(p + 40), 1);
+    const __m256 L2 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(p + 16)), _mm_loadu_ps(p + 48), 1);
+    const __m256 L3 = _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(p + 24)), _mm_loadu_ps(p + 56), 1);
+    const __m256 t0 = _mm256_unpacklo_ps(L0, L1);
+    const __m256 t1 = _mm256_unpackhi_ps(L0, L1);
+    const __m256 t2 = _mm256_unpacklo_ps(L2, L3);
+    const __m256 t3 = _mm256_unpackhi_ps(L2, L3);
+    *c0             = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(1, 0, 1, 0));
+    *c1             = _mm256_shuffle_ps(t0, t2, _MM_SHUFFLE(3, 2, 3, 2));
+    *c2             = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(1, 0, 1, 0));
+    *c3             = _mm256_shuffle_ps(t1, t3, _MM_SHUFFLE(3, 2, 3, 2));
+}
+
 static inline void mcd_transpose8x4_out_avx2(__m256 c0, __m256 c1, __m256 c2, __m256 c3, __m256* r0, __m256* r1,
                                              __m256* r2, __m256* r3) {
     const __m256 t0 = _mm256_unpacklo_ps(c0, c1);
@@ -178,12 +271,10 @@ static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad
                                    uint32_t y_end, float* acc, float* re, float* im) {
     const int32_t st = ctx->step;
     if (st == 4 && active == MCD_AVX2_DFT_LANES) {
-        const __m256 z = _mm256_setzero_ps();
         for (uint32_t y = 0; y < MCD_DFT_N; y++) {
             const float* prow = pad + (size_t)(by + (int32_t)y) * pdw + bx;
             const float* wrow = ctx->win + y * MCD_DFT_N;
             float*       rrow = re + (size_t)(y * MCD_DFT_N) * MCD_AVX2_DFT_LANES;
-            float*       irow = im + (size_t)(y * MCD_DFT_N) * MCD_AVX2_DFT_LANES;
             for (uint32_t q = 0; q < 4u; q++) {
                 __m256         c0, c1, c2, c3;
                 const uint32_t x = q * 4u;
@@ -192,10 +283,21 @@ static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad
                 _mm256_storeu_ps(rrow + (x + 1u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c1, _mm256_set1_ps(wrow[x + 1u])));
                 _mm256_storeu_ps(rrow + (x + 2u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c2, _mm256_set1_ps(wrow[x + 2u])));
                 _mm256_storeu_ps(rrow + (x + 3u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c3, _mm256_set1_ps(wrow[x + 3u])));
-                _mm256_storeu_ps(irow + (x + 0u) * MCD_AVX2_DFT_LANES, z);
-                _mm256_storeu_ps(irow + (x + 1u) * MCD_AVX2_DFT_LANES, z);
-                _mm256_storeu_ps(irow + (x + 2u) * MCD_AVX2_DFT_LANES, z);
-                _mm256_storeu_ps(irow + (x + 3u) * MCD_AVX2_DFT_LANES, z);
+            }
+        }
+    } else if (st == 8 && active == MCD_AVX2_DFT_LANES) {
+        for (uint32_t y = 0; y < MCD_DFT_N; y++) {
+            const float* prow = pad + (size_t)(by + (int32_t)y) * pdw + bx;
+            const float* wrow = ctx->win + y * MCD_DFT_N;
+            float*       rrow = re + (size_t)(y * MCD_DFT_N) * MCD_AVX2_DFT_LANES;
+            for (uint32_t q = 0; q < 4u; q++) {
+                __m256         c0, c1, c2, c3;
+                const uint32_t x = q * 4u;
+                mcd_transpose4x8_step8_avx2(prow + x, &c0, &c1, &c2, &c3);
+                _mm256_storeu_ps(rrow + (x + 0u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c0, _mm256_set1_ps(wrow[x + 0u])));
+                _mm256_storeu_ps(rrow + (x + 1u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c1, _mm256_set1_ps(wrow[x + 1u])));
+                _mm256_storeu_ps(rrow + (x + 2u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c2, _mm256_set1_ps(wrow[x + 2u])));
+                _mm256_storeu_ps(rrow + (x + 3u) * MCD_AVX2_DFT_LANES, _mm256_mul_ps(c3, _mm256_set1_ps(wrow[x + 3u])));
             }
         }
     } else {
@@ -208,7 +310,6 @@ static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad
                                                    _mm256_set1_ps(ctx->win[y * MCD_DFT_N + x]));
                 const size_t  slot = (size_t)(y * MCD_DFT_N + x) * MCD_AVX2_DFT_LANES;
                 _mm256_storeu_ps(re + slot, v);
-                _mm256_storeu_ps(im + slot, _mm256_setzero_ps());
             }
         }
     }
@@ -303,7 +404,7 @@ static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad
     mcd_fft2d_avx2(re, im, ctx, 1);
 
     const int32_t ox0 = bx - off_x;
-    if (st == 4 && ox0 >= 0 && ox0 + (int32_t)(4u * (active - 1u) + MCD_DFT_N) <= (int32_t)w) {
+    if ((st == 4 || st == 8) && ox0 >= 0 && ox0 + (int32_t)((uint32_t)st * (active - 1u) + MCD_DFT_N) <= (int32_t)w) {
         for (uint32_t y = 0; y < MCD_DFT_N; y++) {
             const int32_t oy = by + (int32_t)y - off_y;
             if (oy < (int32_t)y_start || oy >= (int32_t)y_end) {
@@ -350,14 +451,14 @@ static void mcd_dfttest_group_avx2(const struct McdDftCtx* ctx, const float* pad
             for (uint32_t k = 0; k < n_lo; k++) {
                 const __m256 lo  = _mm256_permute2f128_ps(q0[k], q1[k], 0x20);
                 const __m256 hi  = _mm256_permute2f128_ps(q2[k], q3[k], 0x20);
-                float*       dst = ar + ox0 + 4u * k;
+                float*       dst = ar + ox0 + (uint32_t)st * k;
                 _mm256_storeu_ps(dst + 0, _mm256_add_ps(_mm256_loadu_ps(dst + 0), lo));
                 _mm256_storeu_ps(dst + 8, _mm256_add_ps(_mm256_loadu_ps(dst + 8), hi));
             }
             for (uint32_t k = 0; k + 4u < active; k++) {
                 const __m256 lo  = _mm256_permute2f128_ps(q0[k], q1[k], 0x31);
                 const __m256 hi  = _mm256_permute2f128_ps(q2[k], q3[k], 0x31);
-                float*       dst = ar + ox0 + 4u * (k + 4u);
+                float*       dst = ar + ox0 + (uint32_t)st * (k + 4u);
                 _mm256_storeu_ps(dst + 0, _mm256_add_ps(_mm256_loadu_ps(dst + 0), lo));
                 _mm256_storeu_ps(dst + 8, _mm256_add_ps(_mm256_loadu_ps(dst + 8), hi));
             }

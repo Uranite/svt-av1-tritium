@@ -322,4 +322,48 @@ TEST(McDenoiseDfttestTest, AllSimdTiersMatchScalarBitExact) {
     svt_aom_setup_common_rtcd_internal(hw_flags);
 }
 
+TEST(McDenoiseDfttestTest, Step8Avx2MatchesScalarBitExactAcrossDepthsAndNonMod16Sizes) {
+    ScopedRtcdRestore rtcd_restore;
+    const EbCpuFlags  hw_flags = mcd_test_hw_cpu_flags();
+    const uint32_t    dims[][2] = {{29u, 21u}, {48u, 36u}, {145u, 73u}};
+    uint32_t          seed      = 0x31415926u;
+
+    McdDftCfg cfg    = default_dft_cfg();
+    cfg.sbsize       = 16;
+    cfg.sosize       = 8;
+    cfg.sloc_count   = 3;
+    cfg.sloc_freq[0] = 0.0f;
+    cfg.sloc_val[0]  = 4.0f;
+    cfg.sloc_freq[1] = 0.2f;
+    cfg.sloc_val[1]  = 9.0f;
+    cfg.sloc_freq[2] = 1.0f;
+    cfg.sloc_val[2]  = 15.0f;
+    McdDftCtx* ctx   = nullptr;
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+
+    for (const auto& d : dims) {
+        const uint32_t w = d[0], h = d[1];
+        std::vector<uint8_t>  s8(w * h), c8(w * h), v8(w * h);
+        std::vector<uint16_t> s10(w * h), c10(w * h), v10(w * h);
+        for (size_t i = 0; i < w * h; ++i) {
+            s8[i]  = static_cast<uint8_t>(lcg(&seed) & 0xFFu);
+            s10[i] = static_cast<uint16_t>(lcg(&seed) & 0x3FFu);
+        }
+        McdPlane p8s{w, h, w, false, s8.data()}, p8c{w, h, w, false, c8.data()}, p8v{w, h, w, false, v8.data()};
+        McdPlane p10s{w, h, w, true, s10.data()}, p10c{w, h, w, true, c10.data()}, p10v{w, h, w, true, v10.data()};
+
+        svt_aom_setup_common_rtcd_internal(0);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8c, 8), MCD_SUCCESS);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10c, 10), MCD_SUCCESS);
+
+        svt_aom_setup_common_rtcd_internal(hw_flags);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8v, 8), MCD_SUCCESS);
+        ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10), MCD_SUCCESS);
+        EXPECT_EQ(c8, v8) << "8-bit dim=" << w << "x" << h;
+        EXPECT_EQ(c10, v10) << "10-bit dim=" << w << "x" << h;
+    }
+
+    svt_mcd_dfttest_ctx_destroy(&ctx);
+}
+
 }  // namespace
