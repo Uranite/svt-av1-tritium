@@ -102,6 +102,7 @@
 #define MC_DENOISE_LIMIT_TOKEN "--mc-denoise-limit"
 #define MC_DENOISE_CHAIN_TOKEN "--mc-denoise-chain"
 #define MC_DENOISE_COMP_SHARP_TOKEN "--mc-denoise-comp-sharp"
+#define MC_DENOISE_FAST_TOKEN "--mc-denoise-fast"
 #define NOISE_TOKEN "--noise"
 #define NOISE_CHROMA_TOKEN "--noise-chroma"
 #define PHOTON_NOISE_TOKEN "--photon-noise"
@@ -1232,6 +1233,10 @@ ConfigDescription config_entry_specific[] = {
     {MC_DENOISE_COMP_SHARP_TOKEN,
      "CAS sharpness applied to the compensation reference super clip, default is 0.0 [0.0-1.0]"},
 
+    {MC_DENOISE_FAST_TOKEN,
+     "Fast 8-bit MSB motion search for >8-bit inputs (compensation stays native bit depth), default is 0 [0: off, 1: "
+     "on]"},
+
     // --- start: SUPER-RESOLUTION SUPPORT
     {SUPERRES_MODE_INPUT,
      "Enable super-resolution mode, refer to the super-resolution section in the user guide, "
@@ -1526,6 +1531,7 @@ ConfigEntry config_entry[] = {
     {MC_DENOISE_LIMIT_TOKEN, "McDenoiseLimit", set_cfg_generic_token},
     {MC_DENOISE_CHAIN_TOKEN, "McDenoiseChain", set_cfg_generic_token},
     {MC_DENOISE_COMP_SHARP_TOKEN, "McDenoiseCompSharp", set_cfg_generic_token},
+    {MC_DENOISE_FAST_TOKEN, "McDenoiseFast", set_cfg_generic_token},
 
 #ifdef LIBHDR10PLUS_RS_FOUND
     {HDR10PLUS_JSON_TOKEN, "Hdr10PlusJson", set_cfg_hdr10plus_json},
