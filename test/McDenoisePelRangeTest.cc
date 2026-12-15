@@ -918,8 +918,8 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
         }
 
         // 4. degrain_blk, overlap_add, to_pixels
-        for (uint32_t bw : {4u, 7u, 8u, 16u, 37u}) {
-            const uint32_t                     bh     = 6u;
+        for (uint32_t bw : {4u, 7u, 8u, 16u, 32u, 37u}) {
+            const uint32_t                     bh     = 8u;
             const int32_t                      stride = (int32_t)(bw + 4u);
             std::vector<uint8_t>               s8((size_t)stride * bh), dc8((size_t)stride * bh), ds8((size_t)stride * bh);
             std::vector<uint16_t>              s16((size_t)stride * bh), dc16((size_t)stride * bh), ds16((size_t)stride * bh);
@@ -943,14 +943,32 @@ TEST_F(McDenoiseSimdTest, AllSimdTiersMatchScalarBitExact) {
                 pr16[r] = r16[r].data();
                 rstr[r] = stride;
             }
-            const uint16_t wrefs[6] = {32, 0, 48, 16, 40, 24};
-            const uint16_t wsrc     = 96;
-            svt_mcd_simd_degrain_blk_u8_c(dc8.data(), stride, s8.data(), stride, pr8, rstr, 6, wsrc, wrefs, bw, bh);
-            svt_mcd_simd_degrain_blk_u8(ds8.data(), stride, s8.data(), stride, pr8, rstr, 6, wsrc, wrefs, bw, bh);
-            EXPECT_EQ(dc8, ds8);
-            svt_mcd_simd_degrain_blk_u16_c(dc16.data(), stride, s16.data(), stride, pr16, rstr, 6, wsrc, wrefs, bw, bh);
-            svt_mcd_simd_degrain_blk_u16(ds16.data(), stride, s16.data(), stride, pr16, rstr, 6, wsrc, wrefs, bw, bh);
-            EXPECT_EQ(dc16, ds16);
+            const uint16_t wrefs[6] = {32, 24, 48, 16, 40, 24};
+            const uint16_t wsrc     = 72;
+            for (uint32_t nr : {1u, 2u, 3u, 4u, 5u, 6u}) {
+                svt_mcd_simd_degrain_blk_u8_c(
+                    dc8.data(), stride, s8.data(), stride, pr8, rstr, nr, wsrc, wrefs, bw, bh);
+                svt_mcd_simd_degrain_blk_u8(
+                    ds8.data(), stride, s8.data(), stride, pr8, rstr, nr, wsrc, wrefs, bw, bh);
+                EXPECT_EQ(dc8, ds8) << "bw=" << bw << " nr=" << nr;
+                svt_mcd_simd_degrain_blk_u16_c(
+                    dc16.data(), stride, s16.data(), stride, pr16, rstr, nr, wsrc, wrefs, bw, bh);
+                svt_mcd_simd_degrain_blk_u16(
+                    ds16.data(), stride, s16.data(), stride, pr16, rstr, nr, wsrc, wrefs, bw, bh);
+                EXPECT_EQ(dc16, ds16) << "bw=" << bw << " nr=" << nr;
+            }
+
+            if (bw == 4u || bw == 8u || bw == 16u) {
+                std::vector<uint16_t> hs16 = s16;
+                hs16[3]                    = 40000u; // triggers >= 32768 fallback in u16 vpmaddwd kernel
+                for (uint32_t nr : {1u, 2u, 3u, 4u, 5u, 6u}) {
+                    svt_mcd_simd_degrain_blk_u16_c(
+                        dc16.data(), stride, hs16.data(), stride, pr16, rstr, nr, wsrc, wrefs, bw, bh);
+                    svt_mcd_simd_degrain_blk_u16(
+                        ds16.data(), stride, hs16.data(), stride, pr16, rstr, nr, wsrc, wrefs, bw, bh);
+                    EXPECT_EQ(dc16, ds16) << "high bw=" << bw << " nr=" << nr;
+                }
+            }
 
             std::vector<uint16_t> ac8((size_t)stride * bh, 17u), as8((size_t)stride * bh, 17u);
             std::vector<uint32_t> ac16((size_t)stride * bh, 17u), as16((size_t)stride * bh, 17u);
