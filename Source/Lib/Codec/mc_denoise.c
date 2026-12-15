@@ -1255,9 +1255,17 @@ static void mcd_neigh_job_worker(void* ctx_ptr, uint32_t start, uint32_t end, ui
         McdNeighSlot* sl    = &ctx->slots[k];
         McdBufs*      neigh = sl->neigh;
         int           rc    = mcd_bufs_ensure_search(s, neigh);
-        if (rc == MCD_SUCCESS) {
-            rc = mcd_bufs_ensure_comp_pel(s, neigh);
+        if (rc != MCD_SUCCESS) {
+            sl->build_rc = rc;
+            continue;
         }
+        if (s->pipe.degrain.thscd2 < 100.0f && svt_mcd_coarse_is_scene_change(fr, &neigh->frame)) {
+            sl->build_rc = MCD_SUCCESS;
+            sl->me_rc    = MCD_SUCCESS;
+            sl->res      = NULL;
+            continue;
+        }
+        rc = mcd_bufs_ensure_comp_pel(s, neigh);
         if (rc == MCD_SUCCESS) {
             rc = mcd_bufs_ensure_me_pel(s, neigh);
         }
@@ -1356,6 +1364,9 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
                          slots[k].delta,
                          slots[k].me_rc);
                 continue;
+            }
+            if (!slots[k].res) {
+                continue; // coarse scene-change detector discarded this neighbor
             }
             refs[n_refs]       = &slots[k].neigh->frame;
             results[n_refs]    = slots[k].res;
