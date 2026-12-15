@@ -125,4 +125,26 @@ TEST(McDenoiseSceneChange, CoarseScdHandlesLetterboxAndBlackToScene) {
     EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fk, &fk));
 }
 
+TEST(McDenoiseSceneChange, CoarseScdIgnoresFastGlobalCameraPan) {
+    const uint32_t        w = 64, h = 36;
+    std::vector<uint16_t> a(w * h), b(w * h);
+    auto                  pattern = [](int32_t x, int32_t y) -> uint16_t {
+        // High-contrast vertical bars + horizontal variation (panning 4 coarse px flips co-located sign)
+        const int32_t sx = ((x / 4) & 1) ? 450 : 120;
+        const int32_t sy = ((y / 6) & 1) ? 80 : 0;
+        return (uint16_t)(sx + sy);
+    };
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            a[y * w + x] = pattern((int32_t)x, (int32_t)y);
+            b[y * w + x] = pattern((int32_t)x + 4, (int32_t)y - 1);
+        }
+    }
+    const McdFrame fa = make_luma_frame_u16(a, w, h, 10u);
+    const McdFrame fb = make_luma_frame_u16(b, w, h, 10u);
+
+    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fa, &fb));
+    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fb, &fa));
+}
+
 }  // namespace
