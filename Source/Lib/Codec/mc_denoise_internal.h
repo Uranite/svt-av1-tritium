@@ -106,13 +106,17 @@ int svt_mcd_me_analyze_cfg_ex(const McdFrame* cur, const McdFrame* ref, int32_t 
                               const McdDegrainCfg* dcfg, McdMeScratch* scratch, McdBufPool* buf_pool, McdMeResult** out);
 int svt_mcd_me_analyze_fast_ex(const McdFrame* cur, const McdFrame* ref, int32_t delta, const McdAnalyseCfg* acfg,
                                const McdDegrainCfg* dcfg, bool fast_encoder_me, McdMeScratch* scratch,
-                               McdBufPool* buf_pool, McdMeResult** out);
+                               McdBufPool* buf_pool, McdPool* workers, McdMeResult** out);
 int svt_mcd_me_recalculate_cfg_ex(const McdFrame* cur, const McdFrame* ref, const McdRecalcCfg* rcfg,
                                   const McdDegrainCfg* dcfg, bool fast_encoder_me, McdMeScratch* scratch,
                                   McdPool* workers, McdMeResult* inout);
 int svt_mcd_me_invert_and_refine(const McdFrame* cur, const McdFrame* ref, const McdMeResult* fwd_res,
                                  const McdAnalyseCfg* acfg, const McdRecalcCfg* last_rcfg, const McdDegrainCfg* dcfg,
                                  McdBufPool* buf_pool, McdPool* workers, McdMeResult** out);
+int svt_mcd_me_chain_and_refine(const McdFrame* cur, const McdFrame* ref, const McdMeResult* fwd_a,
+                                const McdMeResult* fwd_b, const McdAnalyseCfg* acfg,
+                                const McdRecalcCfg* last_rcfg, const McdDegrainCfg* dcfg, McdBufPool* buf_pool,
+                                McdPool* workers, McdMeResult** out);
 
 typedef struct McdDegrainScratch McdDegrainScratch;
 int                                svt_mcd_degrain_scratch_create(McdDegrainScratch** out);
