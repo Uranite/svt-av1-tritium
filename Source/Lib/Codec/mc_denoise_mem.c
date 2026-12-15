@@ -18,7 +18,7 @@
 #include "mc_denoise_mem.h"
 #include "svt_malloc.h"
 
-#define MCD_BUF_POOL_SLOTS 256u
+#define MCD_BUF_POOL_SLOTS 1024u
 #define MCD_SLAB_ALIGN 64u
 #define MCD_SLAB_HDR_SIZE 64u
 #define MCD_SLAB_MAGIC 0x4D4344534C414231ull /* "MCDSLAB1" */
