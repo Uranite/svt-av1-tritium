@@ -1756,6 +1756,8 @@ EbErrorType svt_mcd_pipeline_resolve(const EbSvtAv1EncConfiguration* cfg, McdPip
             McdSpatialFilterSpec* f = &out->search.filters[0];
             f->kind                 = MCD_FILT_DFTTEST;
             mcd_dft_defaults(&f->u.dft);
+            f->u.dft.sosize           = 8; // step=8 preserves 50% Hann Partition of Unity with 4x fewer 2D FFTs
+            f->u.dft.plane_mask       = 0x1u; // luma-only search prefilter
             f->u.dft.mask             = true;
             f->u.dft.legacy_sigma_pct = 0u;
             // vs-jetpack dfttest slocation profile

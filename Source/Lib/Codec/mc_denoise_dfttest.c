@@ -1045,6 +1045,7 @@ int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* sr
     }
 
     const uint32_t act_frames = svt_mcd_pool_active_frames(workers);
+    const uint32_t n_thr      = svt_mcd_pool_num_threads(workers);
     McdDftPadCtx   pctx;
     pctx.src    = src;
     pctx.xmap   = sc->xmap;
@@ -1054,7 +1055,7 @@ int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* sr
     pctx.w      = w;
     pctx.off_x  = off_x;
     pctx.iscale = iscale;
-    if (act_frames < 2u && ph >= 128u) {
+    if (act_frames < n_thr && ph >= 128u) {
         svt_mcd_pool_parallel_for(workers, ph, 64u, mcd_dft_pad_worker, &pctx);
     } else {
         mcd_dft_pad_worker(&pctx, 0u, ph, 0u);
@@ -1079,13 +1080,12 @@ int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* sr
     bctx.buf_pool  = buf_pool;
     bctx.fft_bytes = fft_bytes;
 
-    if (act_frames >= 2u || h < 128u) {
+    if (act_frames >= n_thr || h < 128u) {
         mcd_dft_band_worker(&bctx, 0u, h, 0u);
     } else {
-        const uint32_t n_thr  = svt_mcd_pool_num_threads(workers);
-        uint32_t       band_h = (h + n_thr - 1u) / n_thr;
-        if (band_h < 128u) {
-            band_h = 128u;
+        uint32_t band_h = (h + n_thr - 1u) / n_thr;
+        if (band_h < 64u) {
+            band_h = 64u;
         }
         svt_mcd_pool_parallel_for(workers, h, band_h, mcd_dft_band_worker, &bctx);
     }
@@ -1180,13 +1180,106 @@ int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_p
     return MCD_SUCCESS;
 }
 
+typedef struct McdMaskMergeCtx {
+    const McdPlane* src_planes;
+    const McdPlane* filt_planes;
+    McdPlane*       out_planes;
+    const uint16_t* mask_lut;
+    uint32_t        n_planes;
+    uint32_t        x_ss;
+    uint32_t        y_ss;
+    uint32_t        bitdepth;
+    uint32_t        pmax;
+    bool            full_range;
+    uint32_t        chroma_loc;
+    uint32_t        n_y_tasks;
+    uint32_t        y_grain;
+    uint32_t        c_grain;
+#ifdef _WIN32
+    volatile LONG err_flag;
+#else
+    int32_t err_flag;
+#endif
+} McdMaskMergeCtx;
+
+static void mcd_mask_merge_worker(void* arg, uint32_t start, uint32_t end, uint32_t worker_id) {
+    (void)worker_id;
+    McdMaskMergeCtx* c   = (McdMaskMergeCtx*)arg;
+    const size_t     esz = (c->bitdepth > 8u) ? sizeof(uint16_t) : sizeof(uint8_t);
+    for (uint32_t t = start; t < end; ++t) {
+        if (t < c->n_y_tasks) {
+            const uint32_t y0 = t * c->y_grain;
+            uint32_t       y1 = y0 + c->y_grain;
+            if (y1 > c->src_planes[0].h) {
+                y1 = c->src_planes[0].h;
+            }
+            McdPlane sy = c->src_planes[0];
+            McdPlane fy = c->filt_planes[0];
+            McdPlane oy = c->out_planes[0];
+            sy.data     = (uint8_t*)sy.data + (size_t)y0 * sy.stride * esz;
+            fy.data     = (uint8_t*)fy.data + (size_t)y0 * fy.stride * esz;
+            oy.data     = (uint8_t*)oy.data + (size_t)y0 * oy.stride * esz;
+            sy.h        = y1 - y0;
+            fy.h        = y1 - y0;
+            oy.h        = y1 - y0;
+            int trc     = svt_mcd_simd_mask_merge(
+                &sy, &fy, &oy, 1u, c->x_ss, c->y_ss, c->bitdepth, c->full_range, c->chroma_loc);
+            if (trc == MCD_ERR_PARAM) {
+                trc = svt_mcd_simd_mask_merge_c(
+                    &sy, &fy, &oy, 1u, c->x_ss, c->y_ss, c->bitdepth, c->full_range, c->chroma_loc);
+            }
+            if (trc != MCD_SUCCESS) {
+#ifdef _WIN32
+                InterlockedExchange(&c->err_flag, 1);
+#else
+                __atomic_store_n(&c->err_flag, 1, __ATOMIC_RELEASE);
+#endif
+            }
+        } else {
+            const uint32_t ct  = t - c->n_y_tasks;
+            const uint32_t cy0 = ct * c->c_grain;
+            uint32_t       cy1 = cy0 + c->c_grain;
+            if (cy1 > c->src_planes[1].h) {
+                cy1 = c->src_planes[1].h;
+            }
+            const McdPlane* yl = &c->src_planes[0];
+            for (uint32_t p = 1u; p < c->n_planes; ++p) {
+                const uint32_t cw = c->src_planes[p].w;
+                for (uint32_t cy = cy0; cy < cy1; ++cy) {
+                    for (uint32_t cx = 0u; cx < cw; ++cx) {
+                        const uint32_t m = mcd_merge_chroma_u(
+                            yl, cx, cy, c->x_ss, c->y_ss, c->mask_lut, c->pmax, c->chroma_loc);
+                        mcd_merge_pix_u(&c->src_planes[p],
+                                        &c->filt_planes[p],
+                                        &c->out_planes[p],
+                                        cx,
+                                        cy,
+                                        m,
+                                        c->pmax,
+                                        c->bitdepth);
+                    }
+                }
+            }
+        }
+    }
+}
+
 int svt_mcd_prefilter_mask_merge_pool(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                                       uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth,
                                       bool full_range, uint32_t chroma_loc, McdBufPool* buf_pool, McdPool* workers) {
-    (void)workers;
-    if (!src_planes || !filt_planes || !out_planes || n_planes == 0 || n_planes > MCD_MAX_PLANES ||
-        !src_planes[0].data || !out_planes[0].data) {
+    if (!src_planes || !filt_planes || !out_planes || (n_planes != 1u && n_planes != 3u) || x_ss > 1u || y_ss > 1u ||
+        (bitdepth != 8u && bitdepth != 10u && bitdepth != 12u) || !src_planes[0].data || !out_planes[0].data) {
         return MCD_ERR_PARAM;
+    }
+    for (uint32_t p = 0u; p < n_planes; ++p) {
+        const McdPlane* s = &src_planes[p];
+        const McdPlane* f = &filt_planes[p];
+        const McdPlane* o = &out_planes[p];
+        if (!s->data || !f->data || !o->data || s->w == 0u || s->h == 0u || s->stride < s->w || f->w != s->w ||
+            f->h != s->h || f->stride < f->w || o->w != s->w || o->h != s->h || o->stride < o->w ||
+            s->highbd != (bitdepth > 8u) || f->highbd != s->highbd || o->highbd != s->highbd) {
+            return MCD_ERR_PARAM;
+        }
     }
 
     McdPlane        snapshot[MCD_MAX_PLANES];
@@ -1213,11 +1306,60 @@ int svt_mcd_prefilter_mask_merge_pool(const McdPlane* src_planes, const McdPlane
         merge_src          = snapshot;
     }
 
-    int rc = svt_mcd_simd_mask_merge(
-        merge_src, filt_planes, out_planes, n_planes, x_ss, y_ss, bitdepth, full_range, chroma_loc);
-    if (rc == MCD_ERR_PARAM) {
-        rc = svt_mcd_simd_mask_merge_c(
+    int            rc    = MCD_SUCCESS;
+    const uint32_t n_thr = workers ? svt_mcd_pool_num_threads(workers) : 0u;
+    if (n_thr > 0u && src_planes[0].h >= 128u) {
+        uint16_t       mask_lut[4096];
+        const uint32_t pmax = (1u << bitdepth) - 1u;
+        if (n_planes > 1u) {
+            mcd_merge_build_lut(mask_lut, bitdepth, full_range);
+        }
+        const uint32_t y_h       = merge_src[0].h;
+        uint32_t       y_grain   = (y_h + n_thr - 1u) / n_thr;
+        if (y_grain < 64u) y_grain = 64u;
+        const uint32_t n_y_tasks = (y_h + y_grain - 1u) / y_grain;
+        uint32_t       c_grain   = 0u;
+        uint32_t       n_c_tasks = 0u;
+        if (n_planes > 1u) {
+            const uint32_t c_h = merge_src[1].h;
+            c_grain            = (c_h + n_thr - 1u) / n_thr;
+            if (c_grain < 64u) c_grain = 64u;
+            n_c_tasks = (c_h + c_grain - 1u) / c_grain;
+        }
+        McdMaskMergeCtx mctx;
+        memset(&mctx, 0, sizeof(mctx));
+        mctx.src_planes  = merge_src;
+        mctx.filt_planes = filt_planes;
+        mctx.out_planes  = out_planes;
+        mctx.mask_lut    = mask_lut;
+        mctx.n_planes    = n_planes;
+        mctx.x_ss        = x_ss;
+        mctx.y_ss        = y_ss;
+        mctx.bitdepth    = bitdepth;
+        mctx.pmax        = pmax;
+        mctx.full_range  = full_range;
+        mctx.chroma_loc  = chroma_loc;
+        mctx.n_y_tasks   = n_y_tasks;
+        mctx.y_grain     = y_grain;
+        mctx.c_grain     = c_grain;
+
+        svt_mcd_pool_parallel_for(workers, n_y_tasks + n_c_tasks, 1u, mcd_mask_merge_worker, &mctx);
+        const int err =
+#ifdef _WIN32
+            (int)InterlockedCompareExchange(&mctx.err_flag, 0, 0);
+#else
+            __atomic_load_n(&mctx.err_flag, __ATOMIC_ACQUIRE);
+#endif
+        if (err) {
+            rc = MCD_ERR_NOMEM;
+        }
+    } else {
+        rc = svt_mcd_simd_mask_merge(
             merge_src, filt_planes, out_planes, n_planes, x_ss, y_ss, bitdepth, full_range, chroma_loc);
+        if (rc == MCD_ERR_PARAM) {
+            rc = svt_mcd_simd_mask_merge_c(
+                merge_src, filt_planes, out_planes, n_planes, x_ss, y_ss, bitdepth, full_range, chroma_loc);
+        }
     }
     svt_mcd_buf_pool_release(buf_pool, luma_snapshot);
     return rc;
