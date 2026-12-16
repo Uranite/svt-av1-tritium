@@ -16,8 +16,8 @@
 #include "common_dsp_rtcd.h"
 
 static int psy_energy_4x4_c(const uint8_t* src, ptrdiff_t src_stride) {
-    int16_t src16[16];
-    int32_t coeff[16];
+    DECLARE_ALIGNED(16, int16_t, src16[16]);
+    DECLARE_ALIGNED(16, int32_t, coeff[16]);
 
     for (int row = 0; row < 4; ++row) {
         for (int col = 0; col < 4; ++col) {
@@ -31,8 +31,8 @@ static int psy_energy_4x4_c(const uint8_t* src, ptrdiff_t src_stride) {
 }
 
 static int psy_energy_8x8_c(const uint8_t* src, ptrdiff_t src_stride) {
-    int16_t src16[64];
-    int32_t coeff[64];
+    DECLARE_ALIGNED(16, int16_t, src16[64]);
+    DECLARE_ALIGNED(16, int32_t, coeff[64]);
 
     for (int row = 0; row < 8; ++row) {
         for (int col = 0; col < 8; ++col) {
@@ -79,7 +79,7 @@ uint64_t svt_psy_distortion_c(const uint8_t* input, const uint32_t input_stride,
 
 #if CONFIG_ENABLE_HIGH_BIT_DEPTH
 static int highbd_psy_energy_4x4_c(const uint16_t* src, ptrdiff_t src_stride) {
-    int32_t coeff[16];
+    DECLARE_ALIGNED(16, int32_t, coeff[16]);
 
     svt_aom_hadamard_4x4((const int16_t*)src, src_stride, coeff);
 
@@ -87,7 +87,7 @@ static int highbd_psy_energy_4x4_c(const uint16_t* src, ptrdiff_t src_stride) {
 }
 
 static int highbd_psy_energy_8x8_c(const uint16_t* src, ptrdiff_t src_stride) {
-    int32_t coeff[64];
+    DECLARE_ALIGNED(16, int32_t, coeff[64]);
 
     svt_aom_highbd_hadamard_8x8((const int16_t*)src, src_stride, coeff);
 
