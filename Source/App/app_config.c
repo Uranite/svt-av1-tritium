@@ -1234,8 +1234,8 @@ ConfigDescription config_entry_specific[] = {
      "CAS sharpness applied to the compensation reference super clip, default is 0.0 [0.0-1.0]"},
 
     {MC_DENOISE_FAST_TOKEN,
-     "Fast 8-bit MSB motion search for >8-bit inputs (compensation stays native bit depth), default is 0 [0: off, 1: "
-     "on]"},
+     "Fast encoder motion search and chained multi-frame MV reuse for all inputs, plus 8-bit MSB search for >8-bit "
+     "inputs (degrain stays native bit depth), default is 0 [0: off, 1: on]"},
 
     // --- start: SUPER-RESOLUTION SUPPORT
     {SUPERRES_MODE_INPUT,

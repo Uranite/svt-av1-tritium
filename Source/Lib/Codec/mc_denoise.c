@@ -123,6 +123,7 @@ typedef struct SvtMcdState {
     uint32_t           pad_comp_v;
     bool               share_search_comp_pel;
     bool               search_8bit;
+    bool               fast_me;
     bool               full_range;
     uint32_t           chroma_sample_position;
     uint32_t           ring_len;
@@ -1425,7 +1426,7 @@ static int mcd_bufs_ensure_fwd_me(SvtMcdState* s, McdBufs* src_b, McdBufs* dst_b
     int          me_rc_a   = MCD_SUCCESS;
     int          me_rc_b   = MCD_SUCCESS;
     bool         can_chain = false;
-    if (d >= 2u && chain_bufs) {
+    if (d >= 2u && chain_bufs && s->fast_me) {
         McdBufs* mid_b = mcd_find_chain_buf(chain_bufs, n_chain_bufs, src_b->picture_number + (uint64_t)(d - 1u));
         if (mid_b && mid_b != src_b && mid_b != dst_b) {
             const int rc_b = mcd_bufs_ensure_fwd_me(
@@ -1488,11 +1489,11 @@ static int mcd_bufs_ensure_fwd_me(SvtMcdState* s, McdBufs* src_b, McdBufs* dst_b
                     mcd_unlock(s);
 
                     me_rc = svt_mcd_me_analyze_fast_ex(
-                        sfr_src, sfr_dst, -(int32_t)d, &s->pipe.analyse, &s->pipe.degrain, true, sc, s->buf_pool,
+                        sfr_src, sfr_dst, -(int32_t)d, &s->pipe.analyse, &s->pipe.degrain, s->fast_me, sc, s->buf_pool,
                         s->pool, &res);
                     for (uint32_t r = 0; me_rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
                         me_rc = svt_mcd_me_recalculate_cfg_ex(
-                            sfr_src, sfr_dst, &s->pipe.recalc[r], &s->pipe.degrain, true, sc, s->pool, res);
+                            sfr_src, sfr_dst, &s->pipe.recalc[r], &s->pipe.degrain, s->fast_me, sc, s->pool, res);
                     }
 
                     mcd_lock(s);
@@ -1617,10 +1618,10 @@ static void mcd_neigh_job_worker(void* ctx_ptr, uint32_t start, uint32_t end, ui
                 McdMeScratch* sc = mcd_me_pool_take(s);
                 mcd_unlock(s);
                 rc = svt_mcd_me_analyze_fast_ex(
-                    sfr_cur, sfr_ref, sl->delta, &s->pipe.analyse, &s->pipe.degrain, true, sc, s->buf_pool, s->pool, &rev_res);
+                    sfr_cur, sfr_ref, sl->delta, &s->pipe.analyse, &s->pipe.degrain, s->fast_me, sc, s->buf_pool, s->pool, &rev_res);
                 for (uint32_t r = 0; rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
                     rc = svt_mcd_me_recalculate_cfg_ex(
-                        sfr_cur, sfr_ref, &s->pipe.recalc[r], &s->pipe.degrain, true, sc, s->pool, rev_res);
+                        sfr_cur, sfr_ref, &s->pipe.recalc[r], &s->pipe.degrain, s->fast_me, sc, s->pool, rev_res);
                 }
                 mcd_lock(s);
                 mcd_me_pool_put(s, sc);
@@ -1666,10 +1667,10 @@ static void mcd_neigh_job_worker(void* ctx_ptr, uint32_t start, uint32_t end, ui
 
         McdMeResult* res = NULL;
         rc               = svt_mcd_me_analyze_fast_ex(
-            sfr_cur, sfr_ref, sl->delta, &s->pipe.analyse, &s->pipe.degrain, true, sc, s->buf_pool, s->pool, &res);
+            sfr_cur, sfr_ref, sl->delta, &s->pipe.analyse, &s->pipe.degrain, s->fast_me, sc, s->buf_pool, s->pool, &res);
         for (uint32_t r = 0; rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
             rc = svt_mcd_me_recalculate_cfg_ex(
-                sfr_cur, sfr_ref, &s->pipe.recalc[r], &s->pipe.degrain, true, sc, s->pool, res);
+                sfr_cur, sfr_ref, &s->pipe.recalc[r], &s->pipe.degrain, s->fast_me, sc, s->pool, res);
         }
 
         mcd_lock(s);
@@ -1891,6 +1892,7 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
 
     const uint32_t bd        = cfg->encoder_bit_depth >= 8 ? cfg->encoder_bit_depth : 8u;
     s->stats_enabled         = (getenv("MCD_STATS") != NULL);
+    s->fast_me               = (cfg->mc_denoise_fast != 0);
     s->search_8bit           = (bd > 8u) && (cfg->mc_denoise_fast != 0);
     const uint32_t search_bd = s->search_8bit ? 8u : bd;
     s->pad_search_h  = (uint32_t)s->pipe.super_search.hpad;
