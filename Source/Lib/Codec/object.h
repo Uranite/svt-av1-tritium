@@ -11,6 +11,7 @@
 #ifndef EbObject_h
 #define EbObject_h
 #include <stdlib.h>
+#include <string.h>
 
 #include "EbSvtAv1Enc.h"
 #include "svt_malloc.h"
@@ -45,21 +46,32 @@
 
 typedef void (*EbDctor)(void* pobj);
 
-#define EB_DELETE_UNCHECKED(pobj) \
-    do {                          \
-        if ((pobj)->dctor)        \
-            (pobj)->dctor(pobj);  \
-        EB_FREE((pobj));          \
+#define EB_DELETE_UNCHECKED(pobj)                     \
+    do {                                              \
+        if ((pobj)->dctor)                            \
+            (pobj)->dctor(pobj);                      \
+        EB_REMOVE_MEM_ENTRY((void*)(pobj), EB_C_PTR); \
+        svt_aom_free((void*)(pobj));                  \
+        (pobj) = NULL;                                \
     } while (0)
 
 //trick: to support zero param constructor
 #define EB_VA_ARGS(...) , ##__VA_ARGS__
 
+#define EB_NO_THROW_CALLOC_OBJ(pobj, size)              \
+    do {                                                \
+        void* eb_obj = svt_aom_memalign(ALVALUE, size); \
+        if (eb_obj)                                     \
+            memset(eb_obj, 0, size);                    \
+        (pobj) = eb_obj;                                \
+        EB_NO_THROW_ADD_MEM((pobj), (size), EB_C_PTR);  \
+    } while (0)
+
 #define EB_NO_THROW_NEW(pobj, ctor, ...)              \
     do {                                              \
         EbErrorType err;                              \
         size_t      size = sizeof(*pobj);             \
-        EB_NO_THROW_CALLOC(pobj, 1, size);            \
+        EB_NO_THROW_CALLOC_OBJ(pobj, size);           \
         if (pobj) {                                   \
             err = ctor(pobj EB_VA_ARGS(__VA_ARGS__)); \
             if (err != EB_ErrorNone)                  \
@@ -71,7 +83,8 @@ typedef void (*EbDctor)(void* pobj);
     do {                                          \
         EbErrorType err;                          \
         size_t      size = sizeof(*pobj);         \
-        EB_CALLOC(pobj, 1, size);                 \
+        EB_NO_THROW_CALLOC_OBJ(pobj, size);       \
+        EB_CHECK_MEM(pobj);                       \
         err = ctor(pobj EB_VA_ARGS(__VA_ARGS__)); \
         if (err != EB_ErrorNone) {                \
             EB_DELETE_UNCHECKED(pobj);            \
