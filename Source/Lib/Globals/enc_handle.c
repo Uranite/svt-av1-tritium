@@ -4860,6 +4860,7 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_limit      = config_struct->mc_denoise_limit;
     scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
     scs->static_config.mc_denoise_fast       = config_struct->mc_denoise_fast;
+    scs->static_config.mc_denoise_mem_limit  = config_struct->mc_denoise_mem_limit;
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
         SVT_WARN(
             "Both mc-denoise and film-grain denoising are enabled. The motion-compensated denoiser runs first, and "

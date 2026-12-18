@@ -1472,6 +1472,13 @@ typedef struct EbSvtAv1EncConfiguration {
      */
     uint32_t mc_denoise_fast;
 
+    /**
+     * @brief Soft budget for live mc-denoise slab allocations in MiB.
+     * 0 selects an automatic budget based on resolution and temporal radius.
+     * Default is 0.
+     */
+    uint32_t mc_denoise_mem_limit;
+
     /* The padding reserve is exhausted; this public struct no longer keeps
      * ABI compatibility with older releases. */
 } EbSvtAv1EncConfiguration;

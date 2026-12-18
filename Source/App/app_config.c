@@ -103,6 +103,7 @@
 #define MC_DENOISE_CHAIN_TOKEN "--mc-denoise-chain"
 #define MC_DENOISE_COMP_SHARP_TOKEN "--mc-denoise-comp-sharp"
 #define MC_DENOISE_FAST_TOKEN "--mc-denoise-fast"
+#define MC_DENOISE_MEM_LIMIT_TOKEN "--mc-denoise-mem-limit"
 #define NOISE_TOKEN "--noise"
 #define NOISE_CHROMA_TOKEN "--noise-chroma"
 #define PHOTON_NOISE_TOKEN "--photon-noise"
@@ -1236,6 +1237,9 @@ ConfigDescription config_entry_specific[] = {
     {MC_DENOISE_FAST_TOKEN,
      "Fast motion search with MV reuse and 8-bit MSB search for >8-bit inputs, default is 0 [0: off, 1: on]"},
 
+    {MC_DENOISE_MEM_LIMIT_TOKEN,
+     "Soft budget for live mc-denoise slab allocations in MiB, default is 0 [0: auto]"},
+
     // --- start: SUPER-RESOLUTION SUPPORT
     {SUPERRES_MODE_INPUT,
      "Enable super-resolution mode, refer to the super-resolution section in the user guide, "
@@ -1531,6 +1535,7 @@ ConfigEntry config_entry[] = {
     {MC_DENOISE_CHAIN_TOKEN, "McDenoiseChain", set_cfg_generic_token},
     {MC_DENOISE_COMP_SHARP_TOKEN, "McDenoiseCompSharp", set_cfg_generic_token},
     {MC_DENOISE_FAST_TOKEN, "McDenoiseFast", set_cfg_generic_token},
+    {MC_DENOISE_MEM_LIMIT_TOKEN, "McDenoiseMemLimit", set_cfg_generic_token},
 
 #ifdef LIBHDR10PLUS_RS_FOUND
     {HDR10PLUS_JSON_TOKEN, "Hdr10PlusJson", set_cfg_hdr10plus_json},

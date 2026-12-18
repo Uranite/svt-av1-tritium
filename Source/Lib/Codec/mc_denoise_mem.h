@@ -21,6 +21,8 @@ typedef struct McdBufPoolStats {
     uint64_t evictions;
     size_t   cached_bytes;
     size_t   peak_cached_bytes;
+    size_t   live_bytes;
+    size_t   peak_live_bytes;
 } McdBufPoolStats;
 
 // Creates a thread-safe 64-byte aligned size-class slab pool.

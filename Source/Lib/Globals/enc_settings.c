@@ -998,6 +998,10 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
             SVT_ERROR("The mc-denoise fast signal can only have a value of 0 or 1\n");
             return_error = EB_ErrorBadParameter;
         }
+        if (config->mc_denoise_mem_limit > 65536) {
+            SVT_ERROR("The mc-denoise memory limit must be in [0,65536] MiB\n");
+            return_error = EB_ErrorBadParameter;
+        }
         if (config->mc_denoise_thsad > 10000) {
             SVT_WARN("mc-denoise-thsad %u is unusually large; the supported range is [0,10000]\n",
                      config->mc_denoise_thsad);
@@ -1362,6 +1366,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->mc_denoise_chain      = NULL;
     config_ptr->mc_denoise_comp_sharp = 0.0f;
     config_ptr->mc_denoise_fast       = 0;
+    config_ptr->mc_denoise_mem_limit  = 0;
 
     // CPU Flags
     config_ptr->use_cpu_flags = EB_CPU_FLAGS_ALL;
@@ -1788,6 +1793,9 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
             }
             if (config->mc_denoise_fast) {
                 SVT_INFO("SVT [config]: mc denoise fast (8-bit search) \t\t\t\t\t: %u\n", config->mc_denoise_fast);
+            }
+            if (config->mc_denoise_mem_limit) {
+                SVT_INFO("SVT [config]: mc denoise mem limit (MiB) \t\t\t\t\t: %u\n", config->mc_denoise_mem_limit);
             }
         }
         SVT_INFO("SVT [config]: sharpness / luminance-based QP bias \t\t\t\t: %d / %d\n",
@@ -3078,6 +3086,7 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         {"mc-denoise-blksize", &config_struct->mc_denoise_blksize},
         {"mc-denoise-prefilter", &config_struct->mc_denoise_prefilter},
         {"mc-denoise-fast", &config_struct->mc_denoise_fast},
+        {"mc-denoise-mem-limit", &config_struct->mc_denoise_mem_limit},
         {"hierarchical-levels", &config_struct->hierarchical_levels},
         {"tier", &config_struct->tier},
         {"level", &config_struct->level},

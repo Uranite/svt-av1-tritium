@@ -45,6 +45,8 @@ struct McdBufPool {
     size_t       max_cached_bytes;
     size_t       cached_bytes;
     size_t       peak_cached_bytes;
+    size_t       live_bytes;
+    size_t       peak_live_bytes;
     uint64_t     stamp;
     uint64_t     hits;
     uint64_t     misses;
@@ -157,6 +159,10 @@ void* svt_mcd_buf_pool_acquire(McdBufPool* pool, size_t bytes) {
             pool->entries[last].cap   = 0;
             pool->entries[last].stamp = 0;
             pool->cached_bytes -= best_cap;
+            pool->live_bytes += best_cap;
+            if (pool->live_bytes > pool->peak_live_bytes) {
+                pool->peak_live_bytes = pool->live_bytes;
+            }
             ++pool->hits;
             mcd_pool_unlock(pool);
             return (uint8_t*)raw + MCD_SLAB_HDR_SIZE;
@@ -172,6 +178,14 @@ void* svt_mcd_buf_pool_acquire(McdBufPool* pool, size_t bytes) {
     McdSlabHdr* hdr = (McdSlabHdr*)raw;
     hdr->magic      = MCD_SLAB_MAGIC;
     hdr->cap        = aligned;
+    if (pool) {
+        mcd_pool_lock(pool);
+        pool->live_bytes += aligned;
+        if (pool->live_bytes > pool->peak_live_bytes) {
+            pool->peak_live_bytes = pool->live_bytes;
+        }
+        mcd_pool_unlock(pool);
+    }
     return raw + MCD_SLAB_HDR_SIZE;
 }
 
@@ -185,6 +199,13 @@ void svt_mcd_buf_pool_release(McdBufPool* pool, void* ptr) {
     const size_t cap = hdr->cap;
 
     if (!pool || pool->max_cached_bytes == 0 || cap > pool->max_cached_bytes / 2u) {
+        if (pool) {
+            mcd_pool_lock(pool);
+            if (pool->live_bytes >= cap) {
+                pool->live_bytes -= cap;
+            }
+            mcd_pool_unlock(pool);
+        }
         svt_aom_free(raw);
         return;
     }
@@ -193,6 +214,9 @@ void svt_mcd_buf_pool_release(McdBufPool* pool, void* ptr) {
     uint32_t n_evicted = 0;
 
     mcd_pool_lock(pool);
+    if (pool->live_bytes >= cap) {
+        pool->live_bytes -= cap;
+    }
     while (pool->count >= MCD_BUF_POOL_SLOTS ||
            (pool->count > 0 && pool->cached_bytes + cap > pool->max_cached_bytes)) {
         uint32_t oldest_idx   = 0;
@@ -245,5 +269,7 @@ void svt_mcd_buf_pool_get_stats(const McdBufPool* pool, McdBufPoolStats* out) {
     out->evictions         = p->evictions;
     out->cached_bytes      = p->cached_bytes;
     out->peak_cached_bytes = p->peak_cached_bytes;
+    out->live_bytes        = p->live_bytes;
+    out->peak_live_bytes   = p->peak_live_bytes;
     mcd_pool_unlock(p);
 }
