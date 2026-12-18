@@ -1539,7 +1539,8 @@ static void mcd_neigh_job_worker(void* ctx_ptr, uint32_t start, uint32_t end, ui
         McdBufs*      neigh   = sl->neigh;
         McdFrame*     sfr_ref = mcd_bufs_search_frame(s, neigh);
 
-        if (!ctx->no_hold && sl->delta < 0) {
+        if (!ctx->no_hold && s->fast_me && sl->delta < 0) {
+            // forward-MV cache is fast-mode only; default analyzes each direction directly
             const uint32_t d       = (uint32_t)(-sl->delta);
             McdMeResult*   fwd_res = NULL;
             bool           fwd_sc  = false;
@@ -1577,7 +1578,8 @@ static void mcd_neigh_job_worker(void* ctx_ptr, uint32_t start, uint32_t end, ui
             continue;
         }
 
-        if (!ctx->no_hold && sl->delta > 0) {
+        if (!ctx->no_hold && s->fast_me && sl->delta > 0) {
+            // inverted-MV reuse is fast-mode only; default analyzes each direction directly
             const uint32_t d       = (uint32_t)sl->delta;
             McdMeResult*   fwd_res = NULL;
             bool           fwd_sc  = false;
