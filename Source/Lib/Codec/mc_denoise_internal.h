@@ -126,10 +126,22 @@ typedef struct McdDegrainScratch McdDegrainScratch;
 int                                svt_mcd_degrain_scratch_create(McdDegrainScratch** out);
 void                               svt_mcd_degrain_scratch_destroy(McdDegrainScratch** s);
 
+typedef struct McdPackedDst {
+    uint8_t* out8b[3];
+    uint32_t out8b_stride[3];
+    uint8_t* out2b[3];
+    uint32_t out2b_stride[3];
+} McdPackedDst;
+
 int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* refs, const McdMeResult* const* results,
                                  const int32_t* ref_deltas, uint32_t n_refs, const McdDegrainCfg* dcfg,
                                  McdOverlapCache* ov_cache, McdDegrainScratch* scratch, McdBufPool* buf_pool,
                                  McdPool* workers, McdPlane* dst_planes);
+
+int svt_mcd_degrain_frame_cfg_packed(const McdFrame* center, const McdFrame* const* refs,
+                                     const McdMeResult* const* results, const int32_t* ref_deltas, uint32_t n_refs,
+                                     const McdDegrainCfg* dcfg, McdOverlapCache* ov_cache, McdDegrainScratch* scratch,
+                                     McdBufPool* buf_pool, McdPool* workers, const McdPackedDst* packed_dst);
 
 int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth,
                                         McdBufPool* buf_pool, McdPool* workers);

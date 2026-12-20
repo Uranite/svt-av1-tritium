@@ -2074,8 +2074,12 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
     }
 
     {
-        const bool direct_u8_wb = !fr->planes[0].highbd && pop->pcs && pop->pcs->enhanced_pic;
-        McdPlane   dst[3];
+        const bool direct_u8_wb  = !fr->planes[0].highbd && pop->pcs && pop->pcs->enhanced_pic;
+        const bool direct_10b_wb = fr->planes[0].highbd && fr->bitdepth == 10u && pop->pcs && pop->pcs->enhanced_pic &&
+                                   pop->pcs->enhanced_pic->buffer_bit_inc[0] != NULL;
+        McdPlane     dst[3];
+        McdPackedDst packed;
+        memset(&packed, 0, sizeof(packed));
         for (uint32_t p = 0; p < fr->num_planes; ++p) {
             if (direct_u8_wb) {
                 dst[p].w      = fr->planes[p].w;
@@ -2083,6 +2087,11 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
                 dst[p].stride = pop->pcs->enhanced_pic->stride[p];
                 dst[p].highbd = false;
                 dst[p].data   = pop->pcs->enhanced_pic->buffer[p];
+            } else if (direct_10b_wb) {
+                packed.out8b[p]        = pop->pcs->enhanced_pic->buffer[p];
+                packed.out8b_stride[p] = pop->pcs->enhanced_pic->stride[p];
+                packed.out2b[p]        = pop->pcs->enhanced_pic->buffer_bit_inc[p];
+                packed.out2b_stride[p] = pop->pcs->enhanced_pic->stride_bit_inc[p] >> 2;
             } else {
                 const size_t esz = fr->planes[p].highbd ? sizeof(uint16_t) : sizeof(uint8_t);
                 if (!center->out_buf[p]) {
@@ -2106,8 +2115,13 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
         mcd_unlock(s);
 
         const uint64_t t_dg0 = s->stats_enabled ? svt_mcd_now_us() : 0;
-        rc = svt_mcd_degrain_frame_cfg_ex(
-            fr, refs, results, ref_deltas, n_refs, &s->pipe.degrain, s->ov_cache, dsc, s->buf_pool, s->pool, dst);
+        if (direct_10b_wb) {
+            rc = svt_mcd_degrain_frame_cfg_packed(
+                fr, refs, results, ref_deltas, n_refs, &s->pipe.degrain, s->ov_cache, dsc, s->buf_pool, s->pool, &packed);
+        } else {
+            rc = svt_mcd_degrain_frame_cfg_ex(
+                fr, refs, results, ref_deltas, n_refs, &s->pipe.degrain, s->ov_cache, dsc, s->buf_pool, s->pool, dst);
+        }
         mcd_stat_add(s, &s->stat_t_degrain_us, t_dg0);
 
         mcd_lock(s);
@@ -2115,7 +2129,7 @@ static int mcd_denoise_center(SvtMcdState* s, McdPopped* pop) {
         mcd_unlock(s);
 
         if (rc == MCD_SUCCESS) {
-            if (!direct_u8_wb) {
+            if (!direct_u8_wb && !direct_10b_wb) {
                 mcd_write_back(center, pop->pcs->enhanced_pic);
             }
             if (pop->pcs->overlay_ppcs_ptr && pop->pcs->overlay_ppcs_ptr->enhanced_pic) {
