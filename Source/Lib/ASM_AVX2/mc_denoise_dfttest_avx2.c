@@ -555,6 +555,93 @@ void svt_mcd_simd_dft_store_band_avx2(McdPlane* dst, const float* acc, uint32_t 
     }
 }
 
+void svt_mcd_simd_dft_store_merge_band_avx2(McdPlane* dst, const McdPlane* src, const float* acc,
+                                            const uint16_t* mask_lut, uint32_t w, uint32_t y_start, uint32_t y_end,
+                                            float oscale, uint32_t pmax, uint32_t bitdepth) {
+    const __m256  voscale = _mm256_set1_ps(oscale);
+    const __m256  vhalf_f = _mm256_set1_ps(0.5f);
+    const __m256  fzero   = _mm256_setzero_ps();
+    const __m256  fpmax   = _mm256_set1_ps((float)pmax);
+    const __m256i vpmaxi  = _mm256_set1_epi32((int)pmax);
+    const __m256i vhalf_i = _mm256_set1_epi32((int)(pmax >> 1));
+    const __m256i v1i     = _mm256_set1_epi32(1);
+    const __m256i vmask16 = _mm256_set1_epi32(0xFFFF);
+
+    if (dst->highbd) {
+        uint16_t*       d = (uint16_t*)dst->data;
+        const uint16_t* s = (const uint16_t*)src->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint16_t*       dr = d + (size_t)y * dst->stride;
+            const uint16_t* sr = s + (size_t)y * src->stride;
+            const float*    ar = acc + (size_t)y * w;
+            uint32_t        x  = 0;
+            for (; x + 8u <= w; x += 8u) {
+                __m256 f0 = _mm256_add_ps(_mm256_mul_ps(_mm256_loadu_ps(ar + x), voscale), vhalf_f);
+                f0        = _mm256_min_ps(_mm256_max_ps(f0, fzero), fpmax);
+                const __m256i fv    = _mm256_cvttps_epi32(f0);
+                const __m256i sv    = _mm256_min_epi32(
+                    _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(sr + x))), vpmaxi);
+                const __m256i m     = _mm256_and_si256(_mm256_i32gather_epi32((const int*)mask_lut, sv, 2), vmask16);
+                const __m256i inv_m = _mm256_sub_epi32(vpmaxi, m);
+                const __m256i num =
+                    _mm256_add_epi32(_mm256_add_epi32(_mm256_mullo_epi32(fv, inv_m), _mm256_mullo_epi32(sv, m)), vhalf_i);
+                const __m256i iv = _mm256_min_epi32(
+                    _mm256_srli_epi32(_mm256_add_epi32(_mm256_add_epi32(num, v1i), _mm256_srli_epi32(num, (int)bitdepth)),
+                                      (int)bitdepth),
+                    vpmaxi);
+                const __m256i pk = _mm256_permute4x64_epi64(_mm256_packs_epi32(iv, iv), _MM_SHUFFLE(3, 1, 2, 0));
+                _mm_storeu_si128((__m128i*)(void*)(dr + x), _mm256_castsi256_si128(pk));
+            }
+            for (; x < w; ++x) {
+                int32_t fv = (int32_t)(ar[x] * oscale + 0.5f);
+                if (fv < 0) fv = 0;
+                else if (fv > (int32_t)pmax) fv = (int32_t)pmax;
+                const uint32_t sv  = sr[x] <= pmax ? sr[x] : pmax;
+                const uint32_t m   = mask_lut[sv];
+                const uint32_t num = (uint32_t)fv * (pmax - m) + sv * m + (pmax >> 1);
+                const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
+                dr[x]              = (uint16_t)(iv > pmax ? pmax : iv);
+            }
+        }
+    } else {
+        uint8_t*       d = (uint8_t*)dst->data;
+        const uint8_t* s = (const uint8_t*)src->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint8_t*       dr = d + (size_t)y * dst->stride;
+            const uint8_t* sr = s + (size_t)y * src->stride;
+            const float*   ar = acc + (size_t)y * w;
+            uint32_t       x  = 0;
+            for (; x + 8u <= w; x += 8u) {
+                __m256 f0 = _mm256_add_ps(_mm256_mul_ps(_mm256_loadu_ps(ar + x), voscale), vhalf_f);
+                f0        = _mm256_min_ps(_mm256_max_ps(f0, fzero), fpmax);
+                const __m256i fv    = _mm256_cvttps_epi32(f0);
+                const __m256i sv    = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(const void*)(sr + x)));
+                const __m256i m     = _mm256_and_si256(_mm256_i32gather_epi32((const int*)mask_lut, sv, 2), vmask16);
+                const __m256i inv_m = _mm256_sub_epi32(vpmaxi, m);
+                const __m256i num =
+                    _mm256_add_epi32(_mm256_add_epi32(_mm256_mullo_epi32(fv, inv_m), _mm256_mullo_epi32(sv, m)), vhalf_i);
+                const __m256i iv = _mm256_min_epi32(
+                    _mm256_srli_epi32(_mm256_add_epi32(_mm256_add_epi32(num, v1i), _mm256_srli_epi32(num, (int)bitdepth)),
+                                      (int)bitdepth),
+                    vpmaxi);
+                const __m256i pk = _mm256_permute4x64_epi64(_mm256_packs_epi32(iv, iv), _MM_SHUFFLE(3, 1, 2, 0));
+                const __m128i b  = _mm_packus_epi16(_mm256_castsi256_si128(pk), _mm256_extracti128_si256(pk, 1));
+                _mm_storel_epi64((__m128i*)(void*)(dr + x), b);
+            }
+            for (; x < w; ++x) {
+                int32_t fv = (int32_t)(ar[x] * oscale + 0.5f);
+                if (fv < 0) fv = 0;
+                else if (fv > (int32_t)pmax) fv = (int32_t)pmax;
+                const uint32_t sv  = sr[x];
+                const uint32_t m   = mask_lut[sv];
+                const uint32_t num = (uint32_t)fv * (pmax - m) + sv * m + (pmax >> 1);
+                const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
+                dr[x]              = (uint8_t)(iv > pmax ? pmax : iv);
+            }
+        }
+    }
+}
+
 void svt_mcd_simd_dfttest_band_avx2(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph,
                                     int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end,
                                     float* acc, float* fft_buf) {

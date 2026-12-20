@@ -992,10 +992,13 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
             }
             use_ctx = temp_ctx;
         }
-        int rc = MCD_SUCCESS;
+        int        rc         = MCD_SUCCESS;
+        const bool full_range = s ? s->full_range : false;
+        const bool fuse_luma  = dcfg->mask && ((dcfg->plane_mask & 0x1u) != 0u);
         for (uint32_t p = 0; p < n_planes; ++p) {
             if (dcfg->plane_mask & (1u << p)) {
-                rc = svt_mcd_dfttest_plane_with_ctx_pool(use_ctx, &src_planes[p], &dst_planes[p], bitdepth, bp, workers);
+                rc = svt_mcd_dfttest_plane_with_ctx_pool_merge(
+                    use_ctx, &src_planes[p], &dst_planes[p], bitdepth, bp, workers, fuse_luma && (p == 0u), full_range);
                 if (rc != MCD_SUCCESS) {
                     break;
                 }
@@ -1006,17 +1009,20 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
         svt_mcd_dfttest_ctx_destroy(&temp_ctx);
         if (rc == MCD_SUCCESS && dcfg->mask) {
             const uint32_t merge_planes = (dcfg->plane_mask == 0x1u) ? 1u : n_planes;
-            rc = svt_mcd_prefilter_mask_merge_pool(src_planes,
-                                                   dst_planes,
-                                                   dst_planes,
-                                                   merge_planes,
-                                                   x_ss,
-                                                   y_ss,
-                                                   bitdepth,
-                                                   s ? s->full_range : false,
-                                                   s ? s->chroma_sample_position : 0u,
-                                                   bp,
-                                                   workers);
+            if (!(fuse_luma && merge_planes == 1u)) {
+                rc = svt_mcd_prefilter_mask_merge_pool_ex(src_planes,
+                                                          dst_planes,
+                                                          dst_planes,
+                                                          merge_planes,
+                                                          x_ss,
+                                                          y_ss,
+                                                          bitdepth,
+                                                          full_range,
+                                                          s ? s->chroma_sample_position : 0u,
+                                                          bp,
+                                                          workers,
+                                                          fuse_luma);
+            }
         }
         return rc;
     }

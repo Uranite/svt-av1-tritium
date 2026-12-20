@@ -145,6 +145,9 @@ int svt_mcd_degrain_frame_cfg_packed(const McdFrame* center, const McdFrame* con
 
 int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth,
                                         McdBufPool* buf_pool, McdPool* workers);
+int svt_mcd_dfttest_plane_with_ctx_pool_merge(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
+                                              uint32_t bitdepth, McdBufPool* buf_pool, McdPool* workers,
+                                              bool fuse_luma_merge, bool full_range);
 
 int svt_mcd_tbil_plane_with_ctx_pool(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst,
                                      McdPool* workers);
@@ -166,6 +169,10 @@ int svt_mcd_prefilter_full_range_lut(const McdFullRangeLut* lut, const McdPlane*
 int svt_mcd_prefilter_mask_merge_pool(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
                                       uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth,
                                       bool full_range, uint32_t chroma_loc, McdBufPool* buf_pool, McdPool* workers);
+int svt_mcd_prefilter_mask_merge_pool_ex(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes,
+                                         uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth,
+                                         bool full_range, uint32_t chroma_loc, McdBufPool* buf_pool, McdPool* workers,
+                                         bool skip_luma);
 
 #ifdef __cplusplus
 }
