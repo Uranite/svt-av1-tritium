@@ -100,6 +100,8 @@ void svt_mcd_simd_r2_accum_u8_cell4_c(const uint8_t* a, uint32_t sa_stride, cons
 RTCD_EXTERN void(*svt_mcd_simd_r2_accum_u8_cell4)(const uint8_t* a, uint32_t sa_stride, const uint8_t* b, uint32_t sb_stride, uint32_t cw, uint32_t ch, uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2);
 void svt_mcd_simd_r2_accum_u16_cell4_c(const uint16_t* a, uint32_t sa_stride, const uint16_t* b, uint32_t sb_stride, uint32_t cw, uint32_t ch, uint32_t pmax, uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2);
 RTCD_EXTERN void(*svt_mcd_simd_r2_accum_u16_cell4)(const uint16_t* a, uint32_t sa_stride, const uint16_t* b, uint32_t sb_stride, uint32_t cw, uint32_t ch, uint32_t pmax, uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2);
+void svt_mcd_simd_dft_store_band_c(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end, float oscale, uint32_t pmax);
+RTCD_EXTERN void(*svt_mcd_simd_dft_store_band)(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end, float oscale, uint32_t pmax);
 void svt_mcd_simd_to_pixels_u8_c(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax, int32_t lim);
 RTCD_EXTERN void(*svt_mcd_simd_to_pixels_u8)(uint8_t* dst, const uint16_t* acc, const uint8_t* src, uint32_t w, uint32_t pmax, int32_t lim);
 void svt_mcd_simd_to_pixels_u16_c(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax, int32_t lim);
@@ -3524,6 +3526,7 @@ void svt_mcd_simd_degrain_ov_u8_avx2(uint16_t* dst, int32_t dst_stride, const ui
 void svt_mcd_simd_degrain_ov_u16_avx2(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride, const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs, uint16_t wsrc, const uint16_t* wrefs, const int16_t* win, int32_t win_stride, uint32_t bw, uint32_t bh);
 void svt_mcd_simd_r2_accum_u8_cell4_avx2(const uint8_t* a, uint32_t sa_stride, const uint8_t* b, uint32_t sb_stride, uint32_t cw, uint32_t ch, uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2);
 void svt_mcd_simd_r2_accum_u16_cell4_avx2(const uint16_t* a, uint32_t sa_stride, const uint16_t* b, uint32_t sb_stride, uint32_t cw, uint32_t ch, uint32_t pmax, uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2);
+void svt_mcd_simd_dft_store_band_avx2(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end, float oscale, uint32_t pmax);
 void svt_mcd_simd_reduce_row_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
 void svt_mcd_simd_pel_refine_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode);
 void svt_mcd_simd_halfpel_h_u8_ssse3(const uint8_t* src, uint32_t sstride, uint32_t w, uint32_t h, uint32_t pad, uint8_t* dst, uint32_t dstride, uint32_t maxval);

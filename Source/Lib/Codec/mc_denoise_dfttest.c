@@ -916,6 +916,41 @@ typedef struct McdDftBandCtx {
 #endif
 } McdDftBandCtx;
 
+void svt_mcd_simd_dft_store_band_c(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end,
+                                   float oscale, uint32_t pmax) {
+    if (dst->highbd) {
+        uint16_t* d = (uint16_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint16_t*    dr = d + (size_t)y * dst->stride;
+            const float* ar = acc + (size_t)y * w;
+            for (uint32_t x = 0; x < w; ++x) {
+                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
+                if (v < 0) {
+                    v = 0;
+                } else if (v > (int32_t)pmax) {
+                    v = (int32_t)pmax;
+                }
+                dr[x] = (uint16_t)v;
+            }
+        }
+    } else {
+        uint8_t* d = (uint8_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint8_t*     dr = d + (size_t)y * dst->stride;
+            const float* ar = acc + (size_t)y * w;
+            for (uint32_t x = 0; x < w; ++x) {
+                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
+                if (v < 0) {
+                    v = 0;
+                } else if (v > (int32_t)pmax) {
+                    v = (int32_t)pmax;
+                }
+                dr[x] = (uint8_t)v;
+            }
+        }
+    }
+}
+
 static void mcd_dft_band_worker(void* arg, uint32_t y_start, uint32_t y_end, uint32_t worker_id) {
     (void)worker_id;
     McdDftBandCtx* b = (McdDftBandCtx*)arg;
@@ -945,41 +980,7 @@ static void mcd_dft_band_worker(void* arg, uint32_t y_start, uint32_t y_end, uin
         svt_mcd_buf_pool_release(b->buf_pool, fft_buf);
     }
 
-    const float    oscale = b->oscale;
-    const uint32_t pmax   = b->pmax;
-    const uint32_t w      = b->w;
-    McdPlane*      dst    = b->dst;
-    if (dst->highbd) {
-        uint16_t* d = (uint16_t*)dst->data;
-        for (uint32_t y = y_start; y < y_end; ++y) {
-            uint16_t*    dr = d + (size_t)y * dst->stride;
-            const float* ar = b->acc + (size_t)y * w;
-            for (uint32_t x = 0; x < w; ++x) {
-                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
-                if (v < 0) {
-                    v = 0;
-                } else if (v > (int32_t)pmax) {
-                    v = (int32_t)pmax;
-                }
-                dr[x] = (uint16_t)v;
-            }
-        }
-    } else {
-        uint8_t* d = (uint8_t*)dst->data;
-        for (uint32_t y = y_start; y < y_end; ++y) {
-            uint8_t*     dr = d + (size_t)y * dst->stride;
-            const float* ar = b->acc + (size_t)y * w;
-            for (uint32_t x = 0; x < w; ++x) {
-                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
-                if (v < 0) {
-                    v = 0;
-                } else if (v > (int32_t)pmax) {
-                    v = (int32_t)pmax;
-                }
-                dr[x] = (uint8_t)v;
-            }
-        }
-    }
+    svt_mcd_simd_dft_store_band(b->dst, b->acc, b->w, y_start, y_end, b->oscale, b->pmax);
 }
 
 int svt_mcd_dfttest_plane_with_ctx_pool(const McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth,

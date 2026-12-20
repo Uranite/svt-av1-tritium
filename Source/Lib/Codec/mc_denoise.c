@@ -1005,10 +1005,11 @@ static int mcd_run_spatial_filter(const SvtMcdState* s, const McdSpatialFilterSp
         }
         svt_mcd_dfttest_ctx_destroy(&temp_ctx);
         if (rc == MCD_SUCCESS && dcfg->mask) {
+            const uint32_t merge_planes = (dcfg->plane_mask == 0x1u) ? 1u : n_planes;
             rc = svt_mcd_prefilter_mask_merge_pool(src_planes,
                                                    dst_planes,
                                                    dst_planes,
-                                                   n_planes,
+                                                   merge_planes,
                                                    x_ss,
                                                    y_ss,
                                                    bitdepth,
