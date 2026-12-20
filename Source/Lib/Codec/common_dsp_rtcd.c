@@ -583,6 +583,12 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         svt_mcd_simd_degrain_ov_u16, svt_mcd_simd_degrain_ov_u16_c, svt_mcd_simd_degrain_ov_u16_c,
         svt_mcd_simd_degrain_ov_u16_c, svt_mcd_simd_degrain_ov_u16_avx2, svt_mcd_simd_degrain_ov_u16_avx2);
     SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_r2_accum_u8_cell4, svt_mcd_simd_r2_accum_u8_cell4_c, svt_mcd_simd_r2_accum_u8_cell4_c,
+        svt_mcd_simd_r2_accum_u8_cell4_c, svt_mcd_simd_r2_accum_u8_cell4_avx2, svt_mcd_simd_r2_accum_u8_cell4_avx2);
+    SET_SSE2_SSE41_AVX2_AVX512(
+        svt_mcd_simd_r2_accum_u16_cell4, svt_mcd_simd_r2_accum_u16_cell4_c, svt_mcd_simd_r2_accum_u16_cell4_c,
+        svt_mcd_simd_r2_accum_u16_cell4_c, svt_mcd_simd_r2_accum_u16_cell4_avx2, svt_mcd_simd_r2_accum_u16_cell4_avx2);
+    SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_sse2, svt_mcd_simd_to_pixels_u8_sse4_1,
         svt_mcd_simd_to_pixels_u8_avx2, svt_mcd_simd_to_pixels_u8_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
@@ -690,6 +696,8 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         svt_mcd_simd_overlap_add_u16_sve, svt_mcd_simd_overlap_add_u16_sve2);
     SET_ONLY_C(svt_mcd_simd_degrain_ov_u8, svt_mcd_simd_degrain_ov_u8_c);
     SET_ONLY_C(svt_mcd_simd_degrain_ov_u16, svt_mcd_simd_degrain_ov_u16_c);
+    SET_ONLY_C(svt_mcd_simd_r2_accum_u8_cell4, svt_mcd_simd_r2_accum_u8_cell4_c);
+    SET_ONLY_C(svt_mcd_simd_r2_accum_u16_cell4, svt_mcd_simd_r2_accum_u16_cell4_c);
     SET_NEON_SVE_SVE2(
         svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_neon, svt_mcd_simd_to_pixels_u8_sve,
         svt_mcd_simd_to_pixels_u8_sve2);
@@ -746,6 +754,8 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     SET_ONLY_C(svt_mcd_simd_overlap_add_u16, svt_mcd_simd_overlap_add_u16_c);
     SET_ONLY_C(svt_mcd_simd_degrain_ov_u8, svt_mcd_simd_degrain_ov_u8_c);
     SET_ONLY_C(svt_mcd_simd_degrain_ov_u16, svt_mcd_simd_degrain_ov_u16_c);
+    SET_ONLY_C(svt_mcd_simd_r2_accum_u8_cell4, svt_mcd_simd_r2_accum_u8_cell4_c);
+    SET_ONLY_C(svt_mcd_simd_r2_accum_u16_cell4, svt_mcd_simd_r2_accum_u16_cell4_c);
     SET_ONLY_C(svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c);
     SET_ONLY_C(svt_mcd_simd_to_pixels_u16, svt_mcd_simd_to_pixels_u16_c);
     SET_ONLY_C(svt_mcd_simd_mask_merge, svt_mcd_simd_mask_merge_c);

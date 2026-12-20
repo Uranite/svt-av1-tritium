@@ -19,6 +19,7 @@
 #include "gtest/gtest.h"
 
 #include "mc_denoise.h"
+#include "common_dsp_rtcd.h"
 
 namespace {
 
@@ -174,6 +175,55 @@ TEST(McDenoiseSceneChange, R2ScdDetectsSameLayoutDifferentEdges) {
 
     EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fa, &fb, &g, 51.0f));
     EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fb, &fa, &g, 51.0f));
+}
+
+TEST(McDenoiseSceneChange, R2Cell4SimdMatchesScalarBitExact) {
+    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+    const uint32_t cws[] = {1u, 3u, 4u, 5u, 8u};
+    const uint32_t chs[] = {1u, 4u, 8u};
+
+    for (uint32_t cw : cws) {
+        for (uint32_t ch : chs) {
+            const uint32_t        w = cw * 4u + 7u;
+            const uint32_t        h = ch * 4u;
+            std::vector<uint8_t>  a8((size_t)w * h), b8((size_t)w * h);
+            std::vector<uint16_t> a16((size_t)w * h), b16((size_t)w * h);
+            uint32_t              seed = 0x12345678u ^ (cw * 131u) ^ (ch * 977u);
+            auto next_u32              = [&]() {
+                seed = seed * 1664525u + 1013904223u;
+                return seed;
+            };
+            for (size_t i = 0; i < (size_t)w * h; ++i) {
+                a8[i]  = (uint8_t)(next_u32() & 255u);
+                b8[i]  = (uint8_t)(next_u32() & 255u);
+                a16[i] = (uint16_t)(next_u32() & 65535u);
+                b16[i] = (uint16_t)(next_u32() & 65535u);
+            }
+
+            uint64_t c_sa, c_sb, c_sa2, c_sb2, c_sd2;
+            uint64_t s_sa, s_sb, s_sa2, s_sb2, s_sd2;
+            svt_mcd_simd_r2_accum_u8_cell4_c(a8.data(), w, b8.data(), w, cw, ch, &c_sa, &c_sb, &c_sa2, &c_sb2, &c_sd2);
+            svt_mcd_simd_r2_accum_u8_cell4(a8.data(), w, b8.data(), w, cw, ch, &s_sa, &s_sb, &s_sa2, &s_sb2, &s_sd2);
+            EXPECT_EQ(c_sa, s_sa);
+            EXPECT_EQ(c_sb, s_sb);
+            EXPECT_EQ(c_sa2, s_sa2);
+            EXPECT_EQ(c_sb2, s_sb2);
+            EXPECT_EQ(c_sd2, s_sd2);
+
+            const uint32_t pmaxes[] = {255u, 1023u, 4095u, 8191u, 65535u};
+            for (uint32_t pmax : pmaxes) {
+                svt_mcd_simd_r2_accum_u16_cell4_c(
+                    a16.data(), w, b16.data(), w, cw, ch, pmax, &c_sa, &c_sb, &c_sa2, &c_sb2, &c_sd2);
+                svt_mcd_simd_r2_accum_u16_cell4(
+                    a16.data(), w, b16.data(), w, cw, ch, pmax, &s_sa, &s_sb, &s_sa2, &s_sb2, &s_sd2);
+                EXPECT_EQ(c_sa, s_sa);
+                EXPECT_EQ(c_sb, s_sb);
+                EXPECT_EQ(c_sa2, s_sa2);
+                EXPECT_EQ(c_sb2, s_sb2);
+                EXPECT_EQ(c_sd2, s_sd2);
+            }
+        }
+    }
 }
 
 }  // namespace

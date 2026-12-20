@@ -157,11 +157,10 @@ static inline uint32_t mcd_r2_cell_sum_u16_4x4(const uint16_t* p, uint32_t strid
     return s;
 }
 
-static inline void mcd_r2_accum_block_u8_cell4(const uint8_t* a, uint32_t sa_stride, const uint8_t* b,
-                                               uint32_t sb_stride, uint32_t cw, uint32_t ch, uint64_t* out_sa,
-                                               uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2,
-                                               uint64_t* out_sd2) {
-    uint64_t sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
+void svt_mcd_simd_r2_accum_u8_cell4_c(const uint8_t* a, uint32_t sa_stride, const uint8_t* b, uint32_t sb_stride,
+                                      uint32_t cw, uint32_t ch, uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2,
+                                      uint64_t* out_sb2, uint64_t* out_sd2) {
+    uint64_t       sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
     const uint32_t ra_step = sa_stride << 2u;
     const uint32_t rb_step = sb_stride << 2u;
     for (uint32_t cy = 0u; cy < ch; ++cy) {
@@ -189,11 +188,10 @@ static inline void mcd_r2_accum_block_u8_cell4(const uint8_t* a, uint32_t sa_str
     *out_sd2 = sd2;
 }
 
-static inline void mcd_r2_accum_block_u16_cell4(const uint16_t* a, uint32_t sa_stride, const uint16_t* b,
-                                                uint32_t sb_stride, uint32_t cw, uint32_t ch, uint32_t pmax,
-                                                uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2,
-                                                uint64_t* out_sb2, uint64_t* out_sd2) {
-    uint64_t sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
+void svt_mcd_simd_r2_accum_u16_cell4_c(const uint16_t* a, uint32_t sa_stride, const uint16_t* b, uint32_t sb_stride,
+                                       uint32_t cw, uint32_t ch, uint32_t pmax, uint64_t* out_sa, uint64_t* out_sb,
+                                       uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2) {
+    uint64_t       sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
     const uint32_t ra_step = sa_stride << 2u;
     const uint32_t rb_step = sb_stride << 2u;
     for (uint32_t cy = 0u; cy < ch; ++cy) {
@@ -362,11 +360,11 @@ bool svt_mcd_r2_is_scene_change(const McdFrame* center, const McdFrame* ref, con
                 if (!highbd) {
                     const uint8_t* a = (const uint8_t*)pa->data + (size_t)ey0 * pa->stride + ex0;
                     const uint8_t* b = (const uint8_t*)pb->data + (size_t)ry * pb->stride + (uint32_t)rx;
-                    mcd_r2_accum_block_u8_cell4(a, pa->stride, b, pb->stride, cw, ch, &sa, &sb, &sa2, &sb2, &sd2);
+                    svt_mcd_simd_r2_accum_u8_cell4(a, pa->stride, b, pb->stride, cw, ch, &sa, &sb, &sa2, &sb2, &sd2);
                 } else {
                     const uint16_t* a = (const uint16_t*)pa->data + (size_t)ey0 * pa->stride + ex0;
                     const uint16_t* b = (const uint16_t*)pb->data + (size_t)ry * pb->stride + (uint32_t)rx;
-                    mcd_r2_accum_block_u16_cell4(
+                    svt_mcd_simd_r2_accum_u16_cell4(
                         a, pa->stride, b, pb->stride, cw, ch, pmax, &sa, &sb, &sa2, &sb2, &sd2);
                 }
             } else if (use_u64) {
