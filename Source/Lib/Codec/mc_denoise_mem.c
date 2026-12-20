@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <assert.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,11 +43,11 @@ struct McdBufPool {
     pthread_mutex_t mu;
 #endif
     bool         mu_init;
-    size_t       max_cached_bytes;
-    size_t       cached_bytes;
-    size_t       peak_cached_bytes;
-    size_t       live_bytes;
-    size_t       peak_live_bytes;
+    size_t          max_cached_bytes;
+    size_t          cached_bytes;
+    size_t          peak_cached_bytes;
+    _Atomic size_t  live_bytes;
+    _Atomic size_t  peak_live_bytes;
     uint64_t     stamp;
     uint64_t     hits;
     uint64_t     misses;
@@ -128,6 +129,21 @@ void svt_mcd_buf_pool_destroy(McdBufPool** pool) {
     *pool = NULL;
 }
 
+static inline void mcd_pool_live_add(McdBufPool* pool, size_t add) {
+    const size_t cur = atomic_fetch_add_explicit(&pool->live_bytes, add, memory_order_relaxed) + add;
+    size_t       pk  = atomic_load_explicit(&pool->peak_live_bytes, memory_order_relaxed);
+    while (cur > pk && !atomic_compare_exchange_weak_explicit(
+                           &pool->peak_live_bytes, &pk, cur, memory_order_relaxed, memory_order_relaxed)) {
+    }
+}
+
+static inline void mcd_pool_live_sub(McdBufPool* pool, size_t sub) {
+    size_t cur = atomic_load_explicit(&pool->live_bytes, memory_order_relaxed);
+    while (cur >= sub && !atomic_compare_exchange_weak_explicit(
+                             &pool->live_bytes, &cur, cur - sub, memory_order_relaxed, memory_order_relaxed)) {
+    }
+}
+
 void* svt_mcd_buf_pool_acquire(McdBufPool* pool, size_t bytes) {
     const size_t aligned = mcd_align_slab_bytes(bytes);
     if (aligned == 0) {
@@ -159,10 +175,7 @@ void* svt_mcd_buf_pool_acquire(McdBufPool* pool, size_t bytes) {
             pool->entries[last].cap   = 0;
             pool->entries[last].stamp = 0;
             pool->cached_bytes -= best_cap;
-            pool->live_bytes += best_cap;
-            if (pool->live_bytes > pool->peak_live_bytes) {
-                pool->peak_live_bytes = pool->live_bytes;
-            }
+            mcd_pool_live_add(pool, best_cap);
             ++pool->hits;
             mcd_pool_unlock(pool);
             return (uint8_t*)raw + MCD_SLAB_HDR_SIZE;
@@ -179,12 +192,7 @@ void* svt_mcd_buf_pool_acquire(McdBufPool* pool, size_t bytes) {
     hdr->magic      = MCD_SLAB_MAGIC;
     hdr->cap        = aligned;
     if (pool) {
-        mcd_pool_lock(pool);
-        pool->live_bytes += aligned;
-        if (pool->live_bytes > pool->peak_live_bytes) {
-            pool->peak_live_bytes = pool->live_bytes;
-        }
-        mcd_pool_unlock(pool);
+        mcd_pool_live_add(pool, aligned);
     }
     return raw + MCD_SLAB_HDR_SIZE;
 }
@@ -200,11 +208,7 @@ void svt_mcd_buf_pool_release(McdBufPool* pool, void* ptr) {
 
     if (!pool || pool->max_cached_bytes == 0 || cap > pool->max_cached_bytes / 2u) {
         if (pool) {
-            mcd_pool_lock(pool);
-            if (pool->live_bytes >= cap) {
-                pool->live_bytes -= cap;
-            }
-            mcd_pool_unlock(pool);
+            mcd_pool_live_sub(pool, cap);
         }
         svt_aom_free(raw);
         return;
@@ -214,9 +218,7 @@ void svt_mcd_buf_pool_release(McdBufPool* pool, void* ptr) {
     uint32_t n_evicted = 0;
 
     mcd_pool_lock(pool);
-    if (pool->live_bytes >= cap) {
-        pool->live_bytes -= cap;
-    }
+    mcd_pool_live_sub(pool, cap);
     while (pool->count >= MCD_BUF_POOL_SLOTS ||
            (pool->count > 0 && pool->cached_bytes + cap > pool->max_cached_bytes)) {
         uint32_t oldest_idx   = 0;
@@ -254,6 +256,10 @@ void svt_mcd_buf_pool_release(McdBufPool* pool, void* ptr) {
     }
 }
 
+size_t svt_mcd_buf_pool_live_bytes(const McdBufPool* pool) {
+    return pool ? atomic_load_explicit(&pool->live_bytes, memory_order_relaxed) : 0;
+}
+
 void svt_mcd_buf_pool_get_stats(const McdBufPool* pool, McdBufPoolStats* out) {
     if (!out) {
         return;
@@ -269,7 +275,7 @@ void svt_mcd_buf_pool_get_stats(const McdBufPool* pool, McdBufPoolStats* out) {
     out->evictions         = p->evictions;
     out->cached_bytes      = p->cached_bytes;
     out->peak_cached_bytes = p->peak_cached_bytes;
-    out->live_bytes        = p->live_bytes;
-    out->peak_live_bytes   = p->peak_live_bytes;
+    out->live_bytes        = atomic_load_explicit(&p->live_bytes, memory_order_relaxed);
+    out->peak_live_bytes   = atomic_load_explicit(&p->peak_live_bytes, memory_order_relaxed);
     mcd_pool_unlock(p);
 }
