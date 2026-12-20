@@ -1196,9 +1196,9 @@ typedef struct McdMaskMergeCtx {
     uint32_t        y_grain;
     uint32_t        c_grain;
 #ifdef _WIN32
-    volatile LONG err_flag;
+    volatile LONG err_rc;
 #else
-    int32_t err_flag;
+    int32_t err_rc;
 #endif
 } McdMaskMergeCtx;
 
@@ -1230,9 +1230,10 @@ static void mcd_mask_merge_worker(void* arg, uint32_t start, uint32_t end, uint3
             }
             if (trc != MCD_SUCCESS) {
 #ifdef _WIN32
-                InterlockedExchange(&c->err_flag, 1);
+                InterlockedCompareExchange(&c->err_rc, (LONG)trc, (LONG)MCD_SUCCESS);
 #else
-                __atomic_store_n(&c->err_flag, 1, __ATOMIC_RELEASE);
+                int32_t expected = MCD_SUCCESS;
+                __atomic_compare_exchange_n(&c->err_rc, &expected, (int32_t)trc, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 #endif
             }
         } else {
@@ -1346,12 +1347,12 @@ int svt_mcd_prefilter_mask_merge_pool(const McdPlane* src_planes, const McdPlane
         svt_mcd_pool_parallel_for(workers, n_y_tasks + n_c_tasks, 1u, mcd_mask_merge_worker, &mctx);
         const int err =
 #ifdef _WIN32
-            (int)InterlockedCompareExchange(&mctx.err_flag, 0, 0);
+            (int)InterlockedCompareExchange(&mctx.err_rc, 0, 0);
 #else
-            __atomic_load_n(&mctx.err_flag, __ATOMIC_ACQUIRE);
+            __atomic_load_n(&mctx.err_rc, __ATOMIC_ACQUIRE);
 #endif
-        if (err) {
-            rc = MCD_ERR_NOMEM;
+        if (err != MCD_SUCCESS) {
+            rc = err;
         }
     } else {
         rc = svt_mcd_simd_mask_merge(
