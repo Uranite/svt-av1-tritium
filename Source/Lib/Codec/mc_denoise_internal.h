@@ -61,6 +61,21 @@ static inline McdPelBounds mcd_pelview_bounds(const McdPelView* v, uint32_t w, u
     return b;
 }
 
+static inline const void* mcd_pelview_locate_fast(const McdPelView* v, int32_t x_pel, int32_t y_pel,
+                                                  int32_t* stride_out) {
+    const uint32_t lpel  = v->log_pel;
+    const uint32_t fmask = v->fmask;
+    const int32_t  ix    = x_pel >> lpel;
+    const int32_t  iy    = y_pel >> lpel;
+    const uint32_t fx    = (uint32_t)x_pel & fmask;
+    const uint32_t fy    = (uint32_t)y_pel & fmask;
+    const uint32_t phase = fx | (fy << lpel);
+
+    *stride_out = (int32_t)v->stride;
+    return (const uint8_t*)v->ph_data[phase] +
+        ((size_t)(iy + (int32_t)v->vpad) * v->stride + (uint32_t)(ix + (int32_t)v->hpad)) * (v->highbd ? 2u : 1u);
+}
+
 static inline const void* mcd_pelview_locate_clamped(const McdPelView* v, McdPelBounds b, int32_t x_pel, int32_t y_pel,
                                                      int32_t* stride_out) {
     if (x_pel < b.min_x) {
@@ -73,18 +88,7 @@ static inline const void* mcd_pelview_locate_clamped(const McdPelView* v, McdPel
     } else if (y_pel > b.max_y) {
         y_pel = b.max_y;
     }
-
-    const uint32_t lpel  = v->log_pel;
-    const uint32_t fmask = v->fmask;
-    const int32_t  ix    = x_pel >> lpel;
-    const int32_t  iy    = y_pel >> lpel;
-    const uint32_t fx    = (uint32_t)x_pel & fmask;
-    const uint32_t fy    = (uint32_t)y_pel & fmask;
-    const uint32_t phase = fx | (fy << lpel);
-
-    *stride_out = (int32_t)v->stride;
-    return (const uint8_t*)v->ph_data[phase] +
-        ((size_t)(iy + (int32_t)v->vpad) * v->stride + (uint32_t)(ix + (int32_t)v->hpad)) * (v->highbd ? 2u : 1u);
+    return mcd_pelview_locate_fast(v, x_pel, y_pel, stride_out);
 }
 
 static inline const void* mcd_pelview_locate(const McdPelView* v, int32_t x_pel, int32_t y_pel, uint32_t w, uint32_t h,
