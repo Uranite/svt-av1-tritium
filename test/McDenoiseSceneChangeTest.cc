@@ -12,6 +12,7 @@
 
 /* mcd_scene_change_decision contract matches MVUtensils strict > (sum > th2): 100% disables SCD; 0% needs >=1 block */
 
+#include <cmath>
 #include <stdint.h>
 #include <vector>
 
@@ -80,71 +81,99 @@ McdFrame make_luma_frame_u16(std::vector<uint16_t>& buf, uint32_t w, uint32_t h,
     f.planes[0].data    = buf.data();
     return f;
 }
+
+McdMeResult make_uniform_me(std::vector<McdVector>& vecs, uint32_t w, uint32_t h, uint32_t bs, uint32_t ov,
+                            int32_t dx, int32_t dy, uint32_t pel) {
+    const uint32_t step = bs - ov;
+    const uint32_t nbx  = (w - ov + step - 1u) / step;
+    const uint32_t nby  = (h - ov + step - 1u) / step;
+    vecs.assign((size_t)nbx * nby, McdVector{dx * (int32_t)pel, dy * (int32_t)pel, 0, 0});
+    McdMeResult g{};
+    g.blk_w    = bs;
+    g.blk_h    = bs;
+    g.overlap  = ov;
+    g.overlap_v = ov;
+    g.pel      = pel;
+    g.n_blks_x = nbx;
+    g.n_blks_y = nby;
+    g.vecs     = vecs.data();
+    return g;
+}
 } // namespace
 
-TEST(McDenoiseSceneChange, CoarseScdDetectsDarkHdrCutAndIsSymmetric) {
-    const uint32_t        w = 96, h = 40;
+TEST(McDenoiseSceneChange, R2ScdDetectsDarkHdrCutAndIsSymmetric) {
+    const uint32_t        w = 128, h = 64;
     std::vector<uint16_t> a(w * h), b(w * h), a_noisy(w * h);
     for (uint32_t y = 0; y < h; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
-            // Scene A: dark HDR gradient bright on left, dark on right (10-bit [64..200])
-            const uint16_t va = (uint16_t)(64u + ((w - 1u - x) * 136u) / w);
-            // Scene B: dark HDR gradient bright on bottom-right, dark on top-left
-            const uint16_t vb = (uint16_t)(64u + (y * 120u) / h);
-            a[y * w + x]      = va;
-            b[y * w + x]      = vb;
+            const uint16_t va  = (uint16_t)(64u + ((w - 1u - x) * 180u) / w);
+            const uint16_t vb  = (uint16_t)(64u + (y * 180u) / h);
+            a[y * w + x]       = va;
+            b[y * w + x]       = vb;
             a_noisy[y * w + x] = (uint16_t)(va + (((x * 7u + y * 13u) & 7u)));
         }
     }
-    const McdFrame fa  = make_luma_frame_u16(a, w, h, 10u);
-    const McdFrame fb  = make_luma_frame_u16(b, w, h, 10u);
-    const McdFrame fan = make_luma_frame_u16(a_noisy, w, h, 10u);
+    const McdFrame         fa  = make_luma_frame_u16(a, w, h, 10u);
+    const McdFrame         fb  = make_luma_frame_u16(b, w, h, 10u);
+    const McdFrame         fan = make_luma_frame_u16(a_noisy, w, h, 10u);
+    std::vector<McdVector> vecs;
+    const McdMeResult      g = make_uniform_me(vecs, w, h, 16u, 8u, 0, 0, 1u);
 
-    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fa, &fa));
-    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fa, &fan));
-    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fa, &fb));
-    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fb, &fa));
+    EXPECT_FALSE(svt_mcd_r2_is_scene_change(&fa, &fa, &g, 51.0f));
+    EXPECT_FALSE(svt_mcd_r2_is_scene_change(&fa, &fan, &g, 51.0f));
+    EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fa, &fb, &g, 51.0f));
+    EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fb, &fa, &g, 51.0f));
+    EXPECT_FALSE(svt_mcd_r2_is_scene_change(&fa, &fb, &g, 100.0f));
 }
 
-TEST(McDenoiseSceneChange, CoarseScdHandlesLetterboxAndBlackToScene) {
-    const uint32_t        w = 96, h = 60, bar = 12;
+TEST(McDenoiseSceneChange, R2ScdHandlesLetterboxBlackToSceneAndPan) {
+    const uint32_t        w = 128, h = 64, bar = 12;
     std::vector<uint16_t> a(w * h, 64u), b(w * h, 64u), black(w * h, 64u);
-    for (uint32_t y = bar; y < h - bar; ++y) {
-        for (uint32_t x = 0; x < w; ++x) {
-            a[y * w + x] = (uint16_t)(64u + ((x < w / 2u) ? 140u : 10u));
-            b[y * w + x] = (uint16_t)(64u + ((y < h / 2u) ? 140u : 10u));
-        }
-    }
-    const McdFrame fa = make_luma_frame_u16(a, w, h, 10u);
-    const McdFrame fb = make_luma_frame_u16(b, w, h, 10u);
-    const McdFrame fk = make_luma_frame_u16(black, w, h, 10u);
-
-    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fa, &fb));
-    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fk, &fa));
-    EXPECT_TRUE(svt_mcd_coarse_is_scene_change(&fa, &fk));
-    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fk, &fk));
-}
-
-TEST(McDenoiseSceneChange, CoarseScdIgnoresFastGlobalCameraPan) {
-    const uint32_t        w = 64, h = 36;
-    std::vector<uint16_t> a(w * h), b(w * h);
-    auto                  pattern = [](int32_t x, int32_t y) -> uint16_t {
-        // High-contrast vertical bars + horizontal variation (panning 4 coarse px flips co-located sign)
+    auto                  pat = [](int32_t x, int32_t y) -> uint16_t {
         const int32_t sx = ((x / 4) & 1) ? 450 : 120;
         const int32_t sy = ((y / 6) & 1) ? 80 : 0;
         return (uint16_t)(sx + sy);
     };
-    for (uint32_t y = 0; y < h; ++y) {
+    for (uint32_t y = bar; y < h - bar; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
-            a[y * w + x] = pattern((int32_t)x, (int32_t)y);
-            b[y * w + x] = pattern((int32_t)x + 4, (int32_t)y - 1);
+            a[y * w + x] = pat((int32_t)x, (int32_t)y);
+            b[y * w + x] = pat((int32_t)x + 6, (int32_t)y - 2);
         }
     }
-    const McdFrame fa = make_luma_frame_u16(a, w, h, 10u);
-    const McdFrame fb = make_luma_frame_u16(b, w, h, 10u);
+    const McdFrame         fa = make_luma_frame_u16(a, w, h, 10u);
+    const McdFrame         fb = make_luma_frame_u16(b, w, h, 10u);
+    const McdFrame         fk = make_luma_frame_u16(black, w, h, 10u);
+    std::vector<McdVector> vecs0, vecs_pan;
+    const McdMeResult      g0  = make_uniform_me(vecs0, w, h, 16u, 8u, 0, 0, 1u);
+    const McdMeResult      gp  = make_uniform_me(vecs_pan, w, h, 16u, 8u, -6, 2, 2u);
 
-    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fa, &fb));
-    EXPECT_FALSE(svt_mcd_coarse_is_scene_change(&fb, &fa));
+    EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fk, &fa, &g0, 51.0f));
+    EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fa, &fk, &g0, 51.0f));
+    EXPECT_FALSE(svt_mcd_r2_is_scene_change(&fk, &fk, &g0, 51.0f));
+    EXPECT_FALSE(svt_mcd_r2_is_scene_change(&fa, &fb, &gp, 51.0f));
+}
+
+TEST(McDenoiseSceneChange, R2ScdDetectsSameLayoutDifferentEdges) {
+    const uint32_t        w = 128, h = 64;
+    std::vector<uint16_t> a(w * h), b(w * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        const double sky_gnd = (y < h / 2u) ? 165.0 : 45.0;
+        for (uint32_t x = 0; x < w; ++x) {
+            const double tex_a = 35.0 * (((x / 4u) & 1u) ? 1.0 : -1.0) * (((y / 3u) & 1u) ? 1.0 : -1.0);
+            const double tex_b = 35.0 * sin((x + y) * 0.55) * cos((x - y) * 0.35);
+            const double va    = sky_gnd + tex_a;
+            const double vb    = sky_gnd + tex_b;
+            a[y * w + x]       = (uint16_t)(va < 0.0 ? 0.0 : (va > 255.0 ? 1023.0 : va * 4.0));
+            b[y * w + x]       = (uint16_t)(vb < 0.0 ? 0.0 : (vb > 255.0 ? 1023.0 : vb * 4.0));
+        }
+    }
+    const McdFrame         fa = make_luma_frame_u16(a, w, h, 10u);
+    const McdFrame         fb = make_luma_frame_u16(b, w, h, 10u);
+    std::vector<McdVector> vecs;
+    const McdMeResult      g = make_uniform_me(vecs, w, h, 16u, 8u, 0, 0, 1u);
+
+    EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fa, &fb, &g, 51.0f));
+    EXPECT_TRUE(svt_mcd_r2_is_scene_change(&fb, &fa, &g, 51.0f));
 }
 
 }  // namespace

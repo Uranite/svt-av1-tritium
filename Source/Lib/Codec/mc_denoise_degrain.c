@@ -122,252 +122,334 @@ static bool mcd_mvu_is_scene_change(const McdMeResult* g, int32_t thscd1, float 
     return (float)changed > th2;
 }
 
-static const McdPlane* mcd_coarse_luma_plane(const McdFrame* f, uint32_t max_lvl) {
-    if (f->pyr_valid && f->pyr && max_lvl > 0u) {
-        const McdPyramid* pyr  = (const McdPyramid*)f->pyr;
-        uint32_t          pick = max_lvl - 1u;
-        for (uint32_t lvl = 0u; lvl < max_lvl; ++lvl) {
-            const McdPlane* pl = svt_mcd_pyramid_get(pyr, 0u, lvl);
-            if (pl && pl->w <= 64u && pl->h <= 64u) {
-                pick = lvl;
-                break;
+static inline int32_t mcd_round_mv_int(int32_t mv, uint32_t pel) {
+    if (pel <= 1u) {
+        return mv;
+    }
+    const int32_t p    = (int32_t)pel;
+    const int32_t half = (int32_t)(pel >> 1u);
+    return (mv >= 0) ? ((mv + half) / p) : -((-mv + half) / p);
+}
+
+// Dimensionless post-ME scene-change detector: flags a cut when > thscd2% of non-flat blocks have
+static inline uint32_t mcd_r2_cell_sum_u8_4x4(const uint8_t* p, uint32_t stride) {
+    uint32_t s = 0u;
+    s += (uint32_t)p[0] + p[1] + p[2] + p[3];
+    p += stride;
+    s += (uint32_t)p[0] + p[1] + p[2] + p[3];
+    p += stride;
+    s += (uint32_t)p[0] + p[1] + p[2] + p[3];
+    p += stride;
+    s += (uint32_t)p[0] + p[1] + p[2] + p[3];
+    return s;
+}
+
+static inline uint32_t mcd_r2_cell_sum_u16_4x4(const uint16_t* p, uint32_t stride, uint32_t pmax) {
+    uint32_t s = 0u;
+    for (uint32_t sy = 0u; sy < 4u; ++sy) {
+        const uint16_t v0 = p[0] <= pmax ? p[0] : (uint16_t)pmax;
+        const uint16_t v1 = p[1] <= pmax ? p[1] : (uint16_t)pmax;
+        const uint16_t v2 = p[2] <= pmax ? p[2] : (uint16_t)pmax;
+        const uint16_t v3 = p[3] <= pmax ? p[3] : (uint16_t)pmax;
+        s += (uint32_t)v0 + v1 + v2 + v3;
+        p += stride;
+    }
+    return s;
+}
+
+static inline void mcd_r2_accum_block_u8_cell4(const uint8_t* a, uint32_t sa_stride, const uint8_t* b,
+                                               uint32_t sb_stride, uint32_t cw, uint32_t ch, uint64_t* out_sa,
+                                               uint64_t* out_sb, uint64_t* out_sa2, uint64_t* out_sb2,
+                                               uint64_t* out_sd2) {
+    uint64_t sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
+    const uint32_t ra_step = sa_stride << 2u;
+    const uint32_t rb_step = sb_stride << 2u;
+    for (uint32_t cy = 0u; cy < ch; ++cy) {
+        const uint8_t* ra = a;
+        const uint8_t* rb = b;
+        for (uint32_t cx = 0u; cx < cw; ++cx) {
+            const uint32_t va = mcd_r2_cell_sum_u8_4x4(ra, sa_stride);
+            const uint32_t vb = mcd_r2_cell_sum_u8_4x4(rb, sb_stride);
+            const int64_t  d  = (int64_t)va - (int64_t)vb;
+            sa += va;
+            sb += vb;
+            sa2 += (uint64_t)va * va;
+            sb2 += (uint64_t)vb * vb;
+            sd2 += (uint64_t)(d * d);
+            ra += 4u;
+            rb += 4u;
+        }
+        a += ra_step;
+        b += rb_step;
+    }
+    *out_sa  = sa;
+    *out_sb  = sb;
+    *out_sa2 = sa2;
+    *out_sb2 = sb2;
+    *out_sd2 = sd2;
+}
+
+static inline void mcd_r2_accum_block_u16_cell4(const uint16_t* a, uint32_t sa_stride, const uint16_t* b,
+                                                uint32_t sb_stride, uint32_t cw, uint32_t ch, uint32_t pmax,
+                                                uint64_t* out_sa, uint64_t* out_sb, uint64_t* out_sa2,
+                                                uint64_t* out_sb2, uint64_t* out_sd2) {
+    uint64_t sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
+    const uint32_t ra_step = sa_stride << 2u;
+    const uint32_t rb_step = sb_stride << 2u;
+    for (uint32_t cy = 0u; cy < ch; ++cy) {
+        const uint16_t* ra = a;
+        const uint16_t* rb = b;
+        for (uint32_t cx = 0u; cx < cw; ++cx) {
+            const uint32_t va = mcd_r2_cell_sum_u16_4x4(ra, sa_stride, pmax);
+            const uint32_t vb = mcd_r2_cell_sum_u16_4x4(rb, sb_stride, pmax);
+            const int64_t  d  = (int64_t)va - (int64_t)vb;
+            sa += va;
+            sb += vb;
+            sa2 += (uint64_t)va * va;
+            sb2 += (uint64_t)vb * vb;
+            sd2 += (uint64_t)(d * d);
+            ra += 4u;
+            rb += 4u;
+        }
+        a += ra_step;
+        b += rb_step;
+    }
+    *out_sa  = sa;
+    *out_sb  = sb;
+    *out_sa2 = sa2;
+    *out_sb2 = sb2;
+    *out_sd2 = sd2;
+}
+
+static inline void mcd_r2_accum_block_generic(const McdPlane* pa, const McdPlane* pb, uint32_t ex0, uint32_t ey0,
+                                              uint32_t rx, uint32_t ry, uint32_t cw, uint32_t ch, uint32_t cell,
+                                              uint32_t pmax, bool highbd, uint64_t* out_sa, uint64_t* out_sb,
+                                              uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2) {
+    uint64_t sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
+    for (uint32_t cy = 0u; cy < ch; ++cy) {
+        const uint32_t ay0 = ey0 + cy * cell;
+        const uint32_t by0 = ry + cy * cell;
+        for (uint32_t cx = 0u; cx < cw; ++cx) {
+            const uint32_t ax0 = ex0 + cx * cell;
+            const uint32_t bx0 = rx + cx * cell;
+            uint32_t       va = 0u, vb = 0u;
+            if (!highbd) {
+                for (uint32_t sy = 0u; sy < cell; ++sy) {
+                    const uint8_t* ra = (const uint8_t*)pa->data + (size_t)(ay0 + sy) * pa->stride + ax0;
+                    const uint8_t* rb = (const uint8_t*)pb->data + (size_t)(by0 + sy) * pb->stride + bx0;
+                    for (uint32_t sx = 0u; sx < cell; ++sx) {
+                        va += ra[sx];
+                        vb += rb[sx];
+                    }
+                }
+            } else {
+                for (uint32_t sy = 0u; sy < cell; ++sy) {
+                    const uint16_t* ra = (const uint16_t*)pa->data + (size_t)(ay0 + sy) * pa->stride + ax0;
+                    const uint16_t* rb = (const uint16_t*)pb->data + (size_t)(by0 + sy) * pb->stride + bx0;
+                    for (uint32_t sx = 0u; sx < cell; ++sx) {
+                        va += ra[sx] <= pmax ? ra[sx] : pmax;
+                        vb += rb[sx] <= pmax ? rb[sx] : pmax;
+                    }
+                }
             }
-        }
-        return svt_mcd_pyramid_get(pyr, 0u, pick);
-    }
-    return &f->planes[0];
-}
-
-static double mcd_coarse_shift_mad(const uint16_t* a, const uint16_t* b, uint32_t w, uint32_t h, int32_t dx,
-                                   int32_t dy) {
-    const uint32_t ax0 = (dx < 0) ? (uint32_t)(-dx) : 0u;
-    const uint32_t bx0 = (dx > 0) ? (uint32_t)dx : 0u;
-    const uint32_t ay0 = (dy < 0) ? (uint32_t)(-dy) : 0u;
-    const uint32_t by0 = (dy > 0) ? (uint32_t)dy : 0u;
-    const uint32_t ow  = w - (ax0 + bx0);
-    const uint32_t oh  = h - (ay0 + by0);
-    if (ow == 0u || oh == 0u) {
-        return 1e30;
-    }
-    uint64_t sum = 0u;
-    for (uint32_t y = 0u; y < oh; ++y) {
-        const uint16_t* ra = a + (size_t)(ay0 + y) * w + ax0;
-        const uint16_t* rb = b + (size_t)(by0 + y) * w + bx0;
-        for (uint32_t x = 0u; x < ow; ++x) {
-            const uint32_t va = ra[x];
-            const uint32_t vb = rb[x];
-            sum += (va >= vb) ? (uint64_t)(va - vb) : (uint64_t)(vb - va);
+            const int64_t d = (int64_t)va - (int64_t)vb;
+            sa += va;
+            sb += vb;
+            sa2 += (uint64_t)va * va;
+            sb2 += (uint64_t)vb * vb;
+            sd2 += (uint64_t)(d * d);
         }
     }
-    return (double)sum / (double)((uint64_t)ow * oh);
+    *out_sa  = sa;
+    *out_sb  = sb;
+    *out_sa2 = sa2;
+    *out_sb2 = sb2;
+    *out_sd2 = sd2;
 }
 
-bool svt_mcd_coarse_is_scene_change(const McdFrame* a, const McdFrame* b) {
-    if (!a || !b || a->bitdepth != b->bitdepth || a->bitdepth < 8u || a->bitdepth > 12u) {
+// MSE_mc >= 0.5 * (var_a + var_b) (i.e. R^2 <= 0: ME predicts no better than a constant mean).
+// Uses prefiltered luma planes when available on both frames so film grain does not inflate MSE_mc.
+bool svt_mcd_r2_is_scene_change(const McdFrame* center, const McdFrame* ref, const McdMeResult* g, float thscd2) {
+    if (!center || !ref || !g || !g->vecs || thscd2 >= 100.0f) {
+        return false;
+    }
+    if (center->bitdepth != ref->bitdepth || center->bitdepth < 8u || center->bitdepth > 12u) {
+        return false;
+    }
+    const bool      use_pre = center->prefiltered && center->fplanes[0].data && ref->prefiltered && ref->fplanes[0].data;
+    const McdPlane* pa      = use_pre ? &center->fplanes[0] : &center->planes[0];
+    const McdPlane* pb      = use_pre ? &ref->fplanes[0] : &ref->planes[0];
+    if (!pa->data || !pb->data || pa->w != pb->w || pa->h != pb->h || pa->highbd != pb->highbd) {
         return false;
     }
 
-    uint32_t max_lvl = 0u;
-    if (a->pyr_valid && a->pyr && b->pyr_valid && b->pyr) {
-        const uint32_t la = svt_mcd_pyramid_levels((const McdPyramid*)a->pyr);
-        const uint32_t lb = svt_mcd_pyramid_levels((const McdPyramid*)b->pyr);
-        max_lvl           = la < lb ? la : lb;
-    }
-
-    const McdPlane* pa = mcd_coarse_luma_plane(a, max_lvl);
-    const McdPlane* pb = mcd_coarse_luma_plane(b, max_lvl);
-    if (!pa || !pb || !pa->data || !pb->data || pa->w != pb->w || pa->h != pb->h || pa->highbd != pb->highbd ||
-        pa->w < 2u || pa->h < 2u) {
-        return false;
-    }
-
-    const uint32_t bd     = a->bitdepth;
-    const uint32_t pmax   = (1u << bd) - 1u;
-    const double   scale8 = (double)pmax / 255.0;
     const uint32_t w      = pa->w;
     const uint32_t h      = pa->h;
-    const uint32_t step_x = (w > 64u) ? ((w + 63u) / 64u) : 1u;
-    const uint32_t step_y = (h > 64u) ? ((h + 63u) / 64u) : 1u;
-    const uint32_t sw     = (w + step_x - 1u) / step_x;
-    const uint32_t sh     = (h + step_y - 1u) / step_y;
+    const uint32_t blk_w  = g->blk_w;
+    const uint32_t blk_h  = g->blk_h;
+    const uint32_t ov_x   = g->overlap;
+    const uint32_t ov_y   = g->overlap_v;
+    const uint32_t nbx    = g->n_blks_x;
+    const uint32_t nby    = g->n_blks_y;
+    const uint32_t pel    = g->pel ? g->pel : 1u;
     const bool     highbd = pa->highbd;
 
-    if (sw < 2u || sh < 2u || sw > 64u || sh > 64u) {
+    if (!blk_w || !blk_h || !nbx || !nby || blk_w > w || blk_h > h || ov_x >= blk_w || ov_y >= blk_h) {
         return false;
     }
 
-    // Constant dark letterbox bar thresholds (scaled from 8-bit)
-    const uint32_t bar_range = (uint32_t)(2.0 * scale8 + 0.5);
-    const double   bar_diff  = 1.0 * scale8;
-    const double   bar_luma  = 24.0 * scale8;
+    const uint32_t pmax     = (1u << center->bitdepth) - 1u;
+    const uint32_t step_w   = blk_w - ov_x;
+    const uint32_t step_h   = blk_h - ov_y;
+    // Always evaluate >= 16x16 regions with 4x4 cell averaging (16x grain variance reduction)
+    // so heavy film grain does not inflate MSE_mc >= avg_var even after recalc to 8x8 or 4x4.
+    const uint32_t eval_w   = (blk_w < 16u && w >= 16u) ? 16u : blk_w;
+    const uint32_t eval_h   = (blk_h < 16u && h >= 16u) ? 16u : blk_h;
+    const uint32_t cell     = (eval_w >= 16u && eval_h >= 16u && (eval_w & 3u) == 0u && (eval_h & 3u) == 0u) ? 4u
+                              : (eval_w >= 8u && eval_h >= 8u && (eval_w & 1u) == 0u && (eval_h & 1u) == 0u)  ? 2u
+                                                                                                             : 1u;
+    const uint32_t cw        = eval_w / cell;
+    const uint32_t ch        = eval_h / cell;
+    const uint64_t n_cells   = (uint64_t)cw * ch;
+    // Tile the frame with non-redundant eval_w x eval_h regions (never leaves gaps).
+    const uint32_t bstride_x = (eval_w > step_w && step_w > 0u) ? (eval_w / step_w) : 1u;
+    const uint32_t bstride_y = (eval_h > step_h && step_h > 0u) ? (eval_h / step_h) : 1u;
+    const int32_t  emax_x    = (int32_t)(w - eval_w);
+    const int32_t  emax_y    = (int32_t)(h - eval_h);
 
-    uint16_t buf_a[64u * 64u];
-    uint16_t buf_b[64u * 64u];
-    uint32_t hist_a[32] = {0};
-    uint32_t hist_b[32] = {0};
-    uint32_t act_rows   = 0u;
+    // Exact integer thresholds derived from 8-bit variance floor var_min = 4.0:
+    //   nva = N*sa2 - sa^2 = N^2 * var(sum_ca), var(sum_ca) = (pmax*cell^2/255)^2 * var_8bit
+    //   nva + nvb >= 2 * N^2 * 4.0 * (S / 255)^2
+    //   mse >= avg_var  <=>  2 * N * sd2 >= nva + nvb  (S / 255 cancels identically)
+    const double   s_ratio    = (double)((uint64_t)pmax * cell * cell) / 255.0;
+    const double   var2_min_d = 8.0 * (double)n_cells * (double)n_cells * s_ratio * s_ratio;
+    const bool     use_u64    = (n_cells <= 4096u);
+    const uint64_t var2_min   = use_u64 ? (uint64_t)ceil(var2_min_d) : 0u;
+    const uint64_t two_n      = 2u * n_cells;
+    const double   inv_n      = 1.0 / (double)n_cells;
 
-    for (uint32_t y = 0u; y < h; y += step_y) {
-        uint32_t  min_a = pmax, max_a = 0u, rsum_a = 0u;
-        uint32_t  min_b = pmax, max_b = 0u, rsum_b = 0u;
-        uint16_t* da = buf_a + (size_t)act_rows * sw;
-        uint16_t* db = buf_b + (size_t)act_rows * sw;
-        uint32_t  sx = 0u;
+    uint64_t n_tex   = 0u;
+    uint64_t changed = 0u;
 
-        if (!highbd) {
-            const uint8_t* ra = (const uint8_t*)pa->data + (size_t)y * pa->stride;
-            const uint8_t* rb = (const uint8_t*)pb->data + (size_t)y * pb->stride;
-            for (uint32_t x = 0u; x < w; x += step_x, ++sx) {
-                const uint32_t va = ra[x];
-                const uint32_t vb = rb[x];
-                da[sx]            = (uint16_t)va;
-                db[sx]            = (uint16_t)vb;
-                if (va < min_a) min_a = va;
-                if (va > max_a) max_a = va;
-                if (vb < min_b) min_b = vb;
-                if (vb > max_b) max_b = vb;
-                rsum_a += va;
-                rsum_b += vb;
+    for (uint32_t by = 0u; by < nby; by += bstride_y) {
+        uint32_t y0 = by * step_h;
+        if (y0 + blk_h > h) {
+            y0 = h - blk_h;
+        }
+        uint32_t ey0 = (y0 + (blk_h >> 1u) > (eval_h >> 1u)) ? (y0 + (blk_h >> 1u) - (eval_h >> 1u)) : 0u;
+        if ((int32_t)ey0 > emax_y) {
+            ey0 = (uint32_t)emax_y;
+        }
+        for (uint32_t bx = 0u; bx < nbx; bx += bstride_x) {
+            uint32_t x0 = bx * step_w;
+            if (x0 + blk_w > w) {
+                x0 = w - blk_w;
             }
-        } else {
-            const uint16_t* ra = (const uint16_t*)pa->data + (size_t)y * pa->stride;
-            const uint16_t* rb = (const uint16_t*)pb->data + (size_t)y * pb->stride;
-            for (uint32_t x = 0u; x < w; x += step_x, ++sx) {
-                const uint32_t va = ra[x] <= pmax ? ra[x] : pmax;
-                const uint32_t vb = rb[x] <= pmax ? rb[x] : pmax;
-                da[sx]            = (uint16_t)va;
-                db[sx]            = (uint16_t)vb;
-                if (va < min_a) min_a = va;
-                if (va > max_a) max_a = va;
-                if (vb < min_b) min_b = vb;
-                if (vb > max_b) max_b = vb;
-                rsum_a += va;
-                rsum_b += vb;
+            uint32_t ex0 = (x0 + (blk_w >> 1u) > (eval_w >> 1u)) ? (x0 + (blk_w >> 1u) - (eval_w >> 1u)) : 0u;
+            if ((int32_t)ex0 > emax_x) {
+                ex0 = (uint32_t)emax_x;
             }
-        }
+            const McdVector mv = g->vecs[(size_t)by * nbx + bx];
+            int32_t         rx = (int32_t)ex0 + mcd_round_mv_int(mv.x, pel);
+            int32_t         ry = (int32_t)ey0 + mcd_round_mv_int(mv.y, pel);
+            if (rx < 0) rx = 0;
+            if (ry < 0) ry = 0;
+            if (rx > emax_x) rx = emax_x;
+            if (ry > emax_y) ry = emax_y;
 
-        const double rmean_a = (double)rsum_a / (double)sw;
-        const double rmean_b = (double)rsum_b / (double)sw;
-        if ((max_a - min_a) <= bar_range && (max_b - min_b) <= bar_range && fabs(rmean_a - rmean_b) <= bar_diff &&
-            rmean_a < bar_luma && rmean_b < bar_luma) {
-            continue; // skip constant dark letterbox row
-        }
-
-        for (uint32_t i = 0u; i < sw; ++i) {
-            ++hist_a[((uint32_t)da[i] * 32u) >> bd];
-            ++hist_b[((uint32_t)db[i] * 32u) >> bd];
-        }
-        ++act_rows;
-    }
-
-    const uint32_t min_rows = sh < 4u ? sh : 4u;
-    if (act_rows < min_rows) {
-        return false;
-    }
-
-    const uint64_t act_cnt = (uint64_t)act_rows * sw;
-    uint64_t       hdiff   = 0u;
-    for (uint32_t i = 0u; i < 32u; ++i) {
-        hdiff += (hist_a[i] >= hist_b[i]) ? (uint64_t)(hist_a[i] - hist_b[i]) : (uint64_t)(hist_b[i] - hist_a[i]);
-    }
-    const double hl1 = 0.5 * (double)hdiff / (double)act_cnt;
-
-    // Coarse-to-fine global translation alignment so camera pans/shake do not trip SCD
-    int32_t max_sx = (sw >= 12u) ? (int32_t)((sw - 4u) / 4u) : 0;
-    int32_t max_sy = (act_rows >= 12u) ? (int32_t)((act_rows - 4u) / 4u) : 0;
-    if (max_sx > 5) max_sx = 5;
-    if (max_sy > 5) max_sy = 5;
-
-    int32_t best_dx  = 0;
-    int32_t best_dy  = 0;
-    double  best_mad = mcd_coarse_shift_mad(buf_a, buf_b, sw, act_rows, 0, 0);
-
-    if (max_sx > 0 || max_sy > 0) {
-        for (int32_t dy = -max_sy; dy <= max_sy; dy += 2) {
-            for (int32_t dx = -max_sx; dx <= max_sx; dx += 2) {
-                if (dx == 0 && dy == 0) {
+            uint64_t sa = 0u, sb = 0u, sa2 = 0u, sb2 = 0u, sd2 = 0u;
+            if (cell == 4u && use_u64) {
+                if (!highbd) {
+                    const uint8_t* a = (const uint8_t*)pa->data + (size_t)ey0 * pa->stride + ex0;
+                    const uint8_t* b = (const uint8_t*)pb->data + (size_t)ry * pb->stride + (uint32_t)rx;
+                    mcd_r2_accum_block_u8_cell4(a, pa->stride, b, pb->stride, cw, ch, &sa, &sb, &sa2, &sb2, &sd2);
+                } else {
+                    const uint16_t* a = (const uint16_t*)pa->data + (size_t)ey0 * pa->stride + ex0;
+                    const uint16_t* b = (const uint16_t*)pb->data + (size_t)ry * pb->stride + (uint32_t)rx;
+                    mcd_r2_accum_block_u16_cell4(
+                        a, pa->stride, b, pb->stride, cw, ch, pmax, &sa, &sb, &sa2, &sb2, &sd2);
+                }
+            } else if (use_u64) {
+                mcd_r2_accum_block_generic(
+                    pa, pb, ex0, ey0, (uint32_t)rx, (uint32_t)ry, cw, ch, cell, pmax, highbd, &sa, &sb, &sa2, &sb2, &sd2);
+            } else {
+                double dsa = 0.0, dsb = 0.0, dsa2 = 0.0, dsb2 = 0.0, dsd2 = 0.0;
+                const double c_scale = 255.0 / (double)((uint64_t)pmax * cell * cell);
+                for (uint32_t cy = 0u; cy < ch; ++cy) {
+                    const uint32_t ay0 = ey0 + cy * cell;
+                    const uint32_t by0 = (uint32_t)ry + cy * cell;
+                    for (uint32_t cx = 0u; cx < cw; ++cx) {
+                        const uint32_t ax0 = ex0 + cx * cell;
+                        const uint32_t bx0 = (uint32_t)rx + cx * cell;
+                        uint64_t       sum_ca = 0u, sum_cb = 0u;
+                        if (!highbd) {
+                            for (uint32_t sy = 0u; sy < cell; ++sy) {
+                                const uint8_t* ra = (const uint8_t*)pa->data + (size_t)(ay0 + sy) * pa->stride + ax0;
+                                const uint8_t* rb = (const uint8_t*)pb->data + (size_t)(by0 + sy) * pb->stride + bx0;
+                                for (uint32_t sx = 0u; sx < cell; ++sx) {
+                                    sum_ca += ra[sx];
+                                    sum_cb += rb[sx];
+                                }
+                            }
+                        } else {
+                            for (uint32_t sy = 0u; sy < cell; ++sy) {
+                                const uint16_t* ra = (const uint16_t*)pa->data + (size_t)(ay0 + sy) * pa->stride + ax0;
+                                const uint16_t* rb = (const uint16_t*)pb->data + (size_t)(by0 + sy) * pb->stride + bx0;
+                                for (uint32_t sx = 0u; sx < cell; ++sx) {
+                                    sum_ca += ra[sx] <= pmax ? ra[sx] : pmax;
+                                    sum_cb += rb[sx] <= pmax ? rb[sx] : pmax;
+                                }
+                            }
+                        }
+                        const double va = (double)sum_ca * c_scale;
+                        const double vb = (double)sum_cb * c_scale;
+                        const double d  = va - vb;
+                        dsa += va;
+                        dsb += vb;
+                        dsa2 += va * va;
+                        dsb2 += vb * vb;
+                        dsd2 += d * d;
+                    }
+                }
+                const double ma    = dsa * inv_n;
+                const double mb    = dsb * inv_n;
+                double       var_a = dsa2 * inv_n - ma * ma;
+                double       var_b = dsb2 * inv_n - mb * mb;
+                if (var_a < 0.0) var_a = 0.0;
+                if (var_b < 0.0) var_b = 0.0;
+                const double avg_var = 0.5 * (var_a + var_b);
+                if (avg_var < 4.0) {
                     continue;
                 }
-                const double m = mcd_coarse_shift_mad(buf_a, buf_b, sw, act_rows, dx, dy);
-                if (m < best_mad) {
-                    best_mad = m;
-                    best_dx  = dx;
-                    best_dy  = dy;
+                ++n_tex;
+                if (dsd2 * inv_n >= avg_var) {
+                    ++changed;
                 }
+                continue;
             }
-        }
-        const int32_t rdx0 = (best_dx - 1 < -max_sx) ? -max_sx : (best_dx - 1);
-        const int32_t rdx1 = (best_dx + 1 > max_sx) ? max_sx : (best_dx + 1);
-        const int32_t rdy0 = (best_dy - 1 < -max_sy) ? -max_sy : (best_dy - 1);
-        const int32_t rdy1 = (best_dy + 1 > max_sy) ? max_sy : (best_dy + 1);
-        for (int32_t dy = rdy0; dy <= rdy1; ++dy) {
-            for (int32_t dx = rdx0; dx <= rdx1; ++dx) {
-                if (dx == best_dx && dy == best_dy) {
-                    continue;
-                }
-                const double m = mcd_coarse_shift_mad(buf_a, buf_b, sw, act_rows, dx, dy);
-                if (m < best_mad) {
-                    best_mad = m;
-                    best_dx  = dx;
-                    best_dy  = dy;
-                }
+
+            const uint64_t n_sa2 = n_cells * sa2;
+            const uint64_t sa_sq = sa * sa;
+            const uint64_t n_sb2 = n_cells * sb2;
+            const uint64_t sb_sq = sb * sb;
+            const uint64_t nva   = n_sa2 > sa_sq ? (n_sa2 - sa_sq) : 0u;
+            const uint64_t nvb   = n_sb2 > sb_sq ? (n_sb2 - sb_sq) : 0u;
+            const uint64_t var2  = nva + nvb;
+            if (var2 < var2_min) {
+                continue;
+            }
+            ++n_tex;
+            if (two_n * sd2 >= var2) {
+                ++changed;
             }
         }
     }
 
-    const uint32_t ax0 = (best_dx < 0) ? (uint32_t)(-best_dx) : 0u;
-    const uint32_t bx0 = (best_dx > 0) ? (uint32_t)best_dx : 0u;
-    const uint32_t ay0 = (best_dy < 0) ? (uint32_t)(-best_dy) : 0u;
-    const uint32_t by0 = (best_dy > 0) ? (uint32_t)best_dy : 0u;
-    const uint32_t ow  = sw - (ax0 + bx0);
-    const uint32_t oh  = act_rows - (ay0 + by0);
-    if (ow == 0u || oh == 0u) {
+    if (n_tex == 0u || changed == 0u) {
         return false;
     }
-
-    double sum_a = 0.0, sum_b = 0.0, sum_a2 = 0.0, sum_b2 = 0.0, sum_ab = 0.0;
-    for (uint32_t y = 0u; y < oh; ++y) {
-        const uint16_t* ra = buf_a + (size_t)(ay0 + y) * sw + ax0;
-        const uint16_t* rb = buf_b + (size_t)(by0 + y) * sw + bx0;
-        for (uint32_t x = 0u; x < ow; ++x) {
-            const double da = (double)ra[x];
-            const double db = (double)rb[x];
-            sum_a += da;
-            sum_b += db;
-            sum_a2 += da * da;
-            sum_b2 += db * db;
-            sum_ab += da * db;
-        }
-    }
-
-    const double inv_n  = 1.0 / (double)((uint64_t)ow * oh);
-    const double mean_a = sum_a * inv_n;
-    const double mean_b = sum_b * inv_n;
-    const double var_a  = sum_a2 * inv_n - mean_a * mean_a;
-    const double var_b  = sum_b2 * inv_n - mean_b * mean_b;
-    const double sa     = var_a > 0.0 ? sqrt(var_a) : 0.0;
-    const double sb     = var_b > 0.0 ? sqrt(var_b) : 0.0;
-    const double cov    = sum_ab * inv_n - mean_a * mean_b;
-
-    const double sigma_floor = 8.0 * scale8;
-    double       sigma       = 0.5 * (sa + sb);
-    if (sigma < sigma_floor) {
-        sigma = sigma_floor;
-    }
-    const double nmad      = best_mad / sigma;
-    const bool   ncc_valid = (sa > 2.0 * scale8 && sb > 2.0 * scale8);
-    const double ncc       = ncc_valid ? (cov / (sa * sb)) : 1.0;
-
-    if (ncc_valid && ncc < 0.45 && nmad > 0.75) {
-        return true;
-    }
-    if (ncc_valid && ncc < 0.55 && nmad > 0.70 && hl1 > 0.25) {
-        return true;
-    }
-    if (nmad > 0.95 && hl1 > 0.45) {
-        return true;
-    }
-    return false;
+    const float th2 = (float)((double)thscd2 * (double)n_tex / 100.0);
+    return (float)changed > th2;
 }
 
 static inline void mcd_mvu_normalise_weights(uint16_t* wsrc_out, uint16_t* wrefs, uint32_t n_refs) {
@@ -1126,7 +1208,13 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
 
     bool ref_sc[MCD_MAX_REFS];
     for (uint32_t r = 0; r < n_refs; ++r) {
-        ref_sc[r] = mcd_mvu_is_scene_change(results[r], dcfg->thscd1, dcfg->thscd2, thscd_scale);
+        if (dcfg->thscd2 >= 100.0f) {
+            ref_sc[r] = false;
+        } else if (dcfg->thscd1 != 400) {
+            ref_sc[r] = mcd_mvu_is_scene_change(results[r], dcfg->thscd1, dcfg->thscd2, thscd_scale);
+        } else {
+            ref_sc[r] = svt_mcd_r2_is_scene_change(center, refs[r], results[r], dcfg->thscd2);
+        }
     }
 
     uint32_t       weight_set[3] = {0, 0, 0};

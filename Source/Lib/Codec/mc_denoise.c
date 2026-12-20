@@ -1709,39 +1709,35 @@ static int mcd_bufs_ensure_fwd_me(SvtMcdState* s, McdBufs* src_b, McdBufs* dst_b
     if (build_rc == MCD_SUCCESS) {
         McdFrame* sfr_src = mcd_bufs_search_frame(s, src_b);
         McdFrame* sfr_dst = mcd_bufs_search_frame(s, dst_b);
-        if (s->pipe.degrain.thscd2 < 100.0f && svt_mcd_coarse_is_scene_change(sfr_src, sfr_dst)) {
-            sc_cut = true;
-        } else {
-            build_rc = mcd_bufs_ensure_me_pel(s, dst_b);
-            if (build_rc == MCD_SUCCESS) {
-                if (can_chain) {
-                    const McdRecalcCfg* last_rcfg =
-                        (s->pipe.num_recalc > 0u) ? &s->pipe.recalc[s->pipe.num_recalc - 1u] : NULL;
-                    me_rc = svt_mcd_me_chain_and_refine(
-                        sfr_src, sfr_dst, fwd_a, fwd_b, d, &s->pipe.analyse, last_rcfg, &s->pipe.degrain, s->buf_pool,
-                        s->pool, &res);
-                }
-                if (!can_chain || me_rc == MCD_ERR_PARAM) {
-                    mcd_lock(s);
-                    McdMeScratch* sc = mcd_me_pool_take(s);
-                    mcd_unlock(s);
+        build_rc          = mcd_bufs_ensure_me_pel(s, dst_b);
+        if (build_rc == MCD_SUCCESS) {
+            if (can_chain) {
+                const McdRecalcCfg* last_rcfg =
+                    (s->pipe.num_recalc > 0u) ? &s->pipe.recalc[s->pipe.num_recalc - 1u] : NULL;
+                me_rc = svt_mcd_me_chain_and_refine(
+                    sfr_src, sfr_dst, fwd_a, fwd_b, d, &s->pipe.analyse, last_rcfg, &s->pipe.degrain, s->buf_pool,
+                    s->pool, &res);
+            }
+            if (!can_chain || me_rc == MCD_ERR_PARAM) {
+                mcd_lock(s);
+                McdMeScratch* sc = mcd_me_pool_take(s);
+                mcd_unlock(s);
 
-                    me_rc = svt_mcd_me_analyze_fast_ex(
-                        sfr_src, sfr_dst, -(int32_t)d, &s->pipe.analyse, &s->pipe.degrain, s->fast_me, sc, s->buf_pool,
-                        s->pool, &res);
-                    for (uint32_t r = 0; me_rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
-                        me_rc = svt_mcd_me_recalculate_cfg_ex(
-                            sfr_src, sfr_dst, &s->pipe.recalc[r], &s->pipe.degrain, s->fast_me, sc, s->pool, res);
-                    }
-
-                    mcd_lock(s);
-                    mcd_me_pool_put(s, sc);
-                    mcd_unlock(s);
+                me_rc = svt_mcd_me_analyze_fast_ex(
+                    sfr_src, sfr_dst, -(int32_t)d, &s->pipe.analyse, &s->pipe.degrain, s->fast_me, sc, s->buf_pool,
+                    s->pool, &res);
+                for (uint32_t r = 0; me_rc == MCD_SUCCESS && r < s->pipe.num_recalc; ++r) {
+                    me_rc = svt_mcd_me_recalculate_cfg_ex(
+                        sfr_src, sfr_dst, &s->pipe.recalc[r], &s->pipe.degrain, s->fast_me, sc, s->pool, res);
                 }
 
-                if (me_rc != MCD_SUCCESS) {
-                    svt_mcd_me_result_free(&res);
-                }
+                mcd_lock(s);
+                mcd_me_pool_put(s, sc);
+                mcd_unlock(s);
+            }
+
+            if (me_rc != MCD_SUCCESS) {
+                svt_mcd_me_result_free(&res);
             }
         }
     }
@@ -1888,12 +1884,6 @@ static void mcd_neigh_job_worker(void* ctx_ptr, uint32_t start, uint32_t end, ui
         int rc = mcd_bufs_ensure_search(s, neigh);
         if (rc != MCD_SUCCESS) {
             sl->build_rc = rc;
-            continue;
-        }
-        if (s->pipe.degrain.thscd2 < 100.0f && svt_mcd_coarse_is_scene_change(sfr_cur, sfr_ref)) {
-            sl->build_rc = MCD_SUCCESS;
-            sl->me_rc    = MCD_SUCCESS;
-            sl->res      = NULL;
             continue;
         }
         if (ctx->build_comp_inline) {
