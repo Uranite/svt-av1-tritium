@@ -599,4 +599,134 @@ int svt_mcd_simd_dfttest_plane_with_ctx_avx512(const struct McdDftCtx* ctx, cons
     return MCD_SUCCESS;
 }
 
+void svt_mcd_simd_dft_store_band_avx512(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end,
+                                        float oscale, uint32_t pmax) {
+    const __m512  voscale = _mm512_set1_ps(oscale);
+    const __m512  vhalf   = _mm512_set1_ps(0.5f);
+    const __m512  fzero   = _mm512_setzero_ps();
+    const __m512  fpmax   = _mm512_set1_ps((float)pmax);
+
+    if (dst->highbd) {
+        uint16_t* d = (uint16_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint16_t*    dr = d + (size_t)y * dst->stride;
+            const float* ar = acc + (size_t)y * w;
+            uint32_t     x  = 0;
+            for (; x + 16u <= w; x += 16u) {
+                __m512 f = _mm512_add_ps(_mm512_mul_ps(_mm512_loadu_ps(ar + x), voscale), vhalf);
+                f        = _mm512_min_ps(_mm512_max_ps(f, fzero), fpmax);
+                _mm256_storeu_si256((__m256i*)(void*)(dr + x), _mm512_cvtusepi32_epi16(_mm512_cvttps_epi32(f)));
+            }
+            for (; x < w; ++x) {
+                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
+                if (v < 0) v = 0;
+                else if (v > (int32_t)pmax) v = (int32_t)pmax;
+                dr[x] = (uint16_t)v;
+            }
+        }
+    } else {
+        uint8_t* d = (uint8_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint8_t*     dr = d + (size_t)y * dst->stride;
+            const float* ar = acc + (size_t)y * w;
+            uint32_t     x  = 0;
+            for (; x + 16u <= w; x += 16u) {
+                __m512 f = _mm512_add_ps(_mm512_mul_ps(_mm512_loadu_ps(ar + x), voscale), vhalf);
+                f        = _mm512_min_ps(_mm512_max_ps(f, fzero), fpmax);
+                _mm_storeu_si128((__m128i*)(void*)(dr + x), _mm512_cvtusepi32_epi8(_mm512_cvttps_epi32(f)));
+            }
+            for (; x < w; ++x) {
+                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
+                if (v < 0) v = 0;
+                else if (v > (int32_t)pmax) v = (int32_t)pmax;
+                dr[x] = (uint8_t)v;
+            }
+        }
+    }
+}
+
+void svt_mcd_simd_dft_store_merge_band_avx512(McdPlane* dst, const McdPlane* src, const float* acc,
+                                              const uint16_t* mask_lut, uint32_t w, uint32_t y_start, uint32_t y_end,
+                                              float oscale, uint32_t pmax, uint32_t bitdepth) {
+    const __m512  voscale = _mm512_set1_ps(oscale);
+    const __m512  vhalf_f = _mm512_set1_ps(0.5f);
+    const __m512  fzero   = _mm512_setzero_ps();
+    const __m512  fpmax   = _mm512_set1_ps((float)pmax);
+    const __m512i vpmaxi  = _mm512_set1_epi32((int)pmax);
+    const __m512i vhalf_i = _mm512_set1_epi32((int)(pmax >> 1));
+    const __m512i v1i     = _mm512_set1_epi32(1);
+    const __m512i vmask16 = _mm512_set1_epi32(0xFFFF);
+
+    if (dst->highbd) {
+        uint16_t*       d = (uint16_t*)dst->data;
+        const uint16_t* s = (const uint16_t*)src->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint16_t*       dr = d + (size_t)y * dst->stride;
+            const uint16_t* sr = s + (size_t)y * src->stride;
+            const float*    ar = acc + (size_t)y * w;
+            uint32_t        x  = 0;
+            for (; x + 16u <= w; x += 16u) {
+                __m512 f = _mm512_add_ps(_mm512_mul_ps(_mm512_loadu_ps(ar + x), voscale), vhalf_f);
+                f        = _mm512_min_ps(_mm512_max_ps(f, fzero), fpmax);
+                const __m512i fv    = _mm512_cvttps_epi32(f);
+                const __m512i sv    = _mm512_min_epi32(
+                    _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(sr + x))), vpmaxi);
+                const __m512i m     = _mm512_and_si512(_mm512_i32gather_epi32(sv, (const void*)mask_lut, 2), vmask16);
+                const __m512i inv_m = _mm512_sub_epi32(vpmaxi, m);
+                const __m512i num =
+                    _mm512_add_epi32(_mm512_add_epi32(_mm512_mullo_epi32(fv, inv_m), _mm512_mullo_epi32(sv, m)), vhalf_i);
+                const __m512i iv = _mm512_min_epi32(
+                    _mm512_srli_epi32(_mm512_add_epi32(_mm512_add_epi32(num, v1i), _mm512_srli_epi32(num, (int)bitdepth)),
+                                      (int)bitdepth),
+                    vpmaxi);
+                _mm256_storeu_si256((__m256i*)(void*)(dr + x), _mm512_cvtusepi32_epi16(iv));
+            }
+            for (; x < w; ++x) {
+                int32_t fv = (int32_t)(ar[x] * oscale + 0.5f);
+                if (fv < 0) fv = 0;
+                else if (fv > (int32_t)pmax) fv = (int32_t)pmax;
+                const uint32_t sv  = sr[x] <= pmax ? sr[x] : pmax;
+                const uint32_t m   = mask_lut[sv];
+                const uint32_t num = (uint32_t)fv * (pmax - m) + sv * m + (pmax >> 1);
+                const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
+                dr[x]              = (uint16_t)(iv > pmax ? pmax : iv);
+            }
+        }
+    } else {
+        uint8_t*       d = (uint8_t*)dst->data;
+        const uint8_t* s = (const uint8_t*)src->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint8_t*       dr = d + (size_t)y * dst->stride;
+            const uint8_t* sr = s + (size_t)y * src->stride;
+            const float*   ar = acc + (size_t)y * w;
+            uint32_t       x  = 0;
+            for (; x + 16u <= w; x += 16u) {
+                __m512 f = _mm512_add_ps(_mm512_mul_ps(_mm512_loadu_ps(ar + x), voscale), vhalf_f);
+                f        = _mm512_min_ps(_mm512_max_ps(f, fzero), fpmax);
+                const __m512i fv    = _mm512_cvttps_epi32(f);
+                const __m512i sv    = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(const void*)(sr + x)));
+                const __m512i m     = _mm512_and_si512(_mm512_i32gather_epi32(sv, (const void*)mask_lut, 2), vmask16);
+                const __m512i inv_m = _mm512_sub_epi32(vpmaxi, m);
+                const __m512i num =
+                    _mm512_add_epi32(_mm512_add_epi32(_mm512_mullo_epi32(fv, inv_m), _mm512_mullo_epi32(sv, m)), vhalf_i);
+                const __m512i iv = _mm512_min_epi32(
+                    _mm512_srli_epi32(_mm512_add_epi32(_mm512_add_epi32(num, v1i), _mm512_srli_epi32(num, (int)bitdepth)),
+                                      (int)bitdepth),
+                    vpmaxi);
+                _mm_storeu_si128((__m128i*)(void*)(dr + x), _mm512_cvtusepi32_epi8(iv));
+            }
+            for (; x < w; ++x) {
+                int32_t fv = (int32_t)(ar[x] * oscale + 0.5f);
+                if (fv < 0) fv = 0;
+                else if (fv > (int32_t)pmax) fv = (int32_t)pmax;
+                const uint32_t sv  = sr[x];
+                const uint32_t m   = mask_lut[sv];
+                const uint32_t num = (uint32_t)fv * (pmax - m) + sv * m + (pmax >> 1);
+                const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
+                dr[x]              = (uint8_t)(iv > pmax ? pmax : iv);
+            }
+        }
+    }
+}
+
 #endif /* EN_AVX512_SUPPORT */

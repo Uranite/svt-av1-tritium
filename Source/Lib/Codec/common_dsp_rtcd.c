@@ -578,22 +578,22 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
         svt_mcd_simd_overlap_add_u16_sse4_1, svt_mcd_simd_overlap_add_u16_avx2, svt_mcd_simd_overlap_add_u16_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_degrain_ov_u8, svt_mcd_simd_degrain_ov_u8_c, svt_mcd_simd_degrain_ov_u8_c,
-        svt_mcd_simd_degrain_ov_u8_c, svt_mcd_simd_degrain_ov_u8_avx2, svt_mcd_simd_degrain_ov_u8_avx2);
+        svt_mcd_simd_degrain_ov_u8_c, svt_mcd_simd_degrain_ov_u8_avx2, svt_mcd_simd_degrain_ov_u8_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_degrain_ov_u16, svt_mcd_simd_degrain_ov_u16_c, svt_mcd_simd_degrain_ov_u16_c,
-        svt_mcd_simd_degrain_ov_u16_c, svt_mcd_simd_degrain_ov_u16_avx2, svt_mcd_simd_degrain_ov_u16_avx2);
+        svt_mcd_simd_degrain_ov_u16_c, svt_mcd_simd_degrain_ov_u16_avx2, svt_mcd_simd_degrain_ov_u16_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_r2_accum_u8_cell4, svt_mcd_simd_r2_accum_u8_cell4_c, svt_mcd_simd_r2_accum_u8_cell4_c,
-        svt_mcd_simd_r2_accum_u8_cell4_c, svt_mcd_simd_r2_accum_u8_cell4_avx2, svt_mcd_simd_r2_accum_u8_cell4_avx2);
+        svt_mcd_simd_r2_accum_u8_cell4_c, svt_mcd_simd_r2_accum_u8_cell4_avx2, svt_mcd_simd_r2_accum_u8_cell4_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_r2_accum_u16_cell4, svt_mcd_simd_r2_accum_u16_cell4_c, svt_mcd_simd_r2_accum_u16_cell4_c,
-        svt_mcd_simd_r2_accum_u16_cell4_c, svt_mcd_simd_r2_accum_u16_cell4_avx2, svt_mcd_simd_r2_accum_u16_cell4_avx2);
+        svt_mcd_simd_r2_accum_u16_cell4_c, svt_mcd_simd_r2_accum_u16_cell4_avx2, svt_mcd_simd_r2_accum_u16_cell4_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_dft_store_band, svt_mcd_simd_dft_store_band_c, svt_mcd_simd_dft_store_band_c,
-        svt_mcd_simd_dft_store_band_c, svt_mcd_simd_dft_store_band_avx2, svt_mcd_simd_dft_store_band_avx2);
+        svt_mcd_simd_dft_store_band_c, svt_mcd_simd_dft_store_band_avx2, svt_mcd_simd_dft_store_band_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_dft_store_merge_band, svt_mcd_simd_dft_store_merge_band_c, svt_mcd_simd_dft_store_merge_band_c,
-        svt_mcd_simd_dft_store_merge_band_c, svt_mcd_simd_dft_store_merge_band_avx2, svt_mcd_simd_dft_store_merge_band_avx2);
+        svt_mcd_simd_dft_store_merge_band_c, svt_mcd_simd_dft_store_merge_band_avx2, svt_mcd_simd_dft_store_merge_band_avx512);
     SET_SSE2_SSE41_AVX2_AVX512(
         svt_mcd_simd_to_pixels_u8, svt_mcd_simd_to_pixels_u8_c, svt_mcd_simd_to_pixels_u8_sse2, svt_mcd_simd_to_pixels_u8_sse4_1,
         svt_mcd_simd_to_pixels_u8_avx2, svt_mcd_simd_to_pixels_u8_avx512);
