@@ -1725,6 +1725,7 @@ static int mcd_bufs_ensure_fwd_me(SvtMcdState* s, McdBufs* src_b, McdBufs* dst_b
                                                                                 sfr_dst,
                                                                                 fwd_a,
                                                                                 fwd_b,
+                                                                                d,
                                                                                 &s->pipe.analyse,
                                                                                 last_rcfg,
                                                                                 &s->pipe.degrain,
