@@ -2178,6 +2178,12 @@ EbErrorType svt_mcd_state_create(void** state_ptr, const EbSvtAv1EncConfiguratio
     {
         char        errbuf[256] = {0};
         EbErrorType prc         = svt_mcd_pipeline_resolve(cfg, &s->pipe, errbuf, sizeof(errbuf));
+        if (prc == EB_ErrorNone) {
+            const uint32_t x_ss =
+                (cfg->encoder_color_format == EB_YUV420 || cfg->encoder_color_format == EB_YUV422) ? 1u : 0u;
+            const uint32_t y_ss = (cfg->encoder_color_format == EB_YUV420) ? 1u : 0u;
+            prc                 = svt_mcd_pipeline_validate_format(&s->pipe, x_ss, y_ss, errbuf, sizeof(errbuf));
+        }
         if (prc != EB_ErrorNone) {
             SVT_ERROR("mc-denoise pipeline error: %s\n", errbuf[0] ? errbuf : "invalid configuration");
             EB_FREE(s);
