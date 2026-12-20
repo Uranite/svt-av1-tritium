@@ -739,9 +739,11 @@ typedef struct McdDegrainShared {
     const McdFrame*           center;
     const McdMeResult* const* results;
     const McdPelView        (*ref_views)[MCD_MAX_PLANES];
+    const McdPelBounds      (*ref_bounds)[MCD_MAX_PLANES];
     const uint32_t*           ref_pel_val;
     const uint32_t*           ref_lpel;
     const uint32_t*           ref_vpel;
+    const bool*               ref_same_pel;
     const McdDegrainPlaneCtx* planes;
     const McdDegrainStripe*   stripes;
     uint32_t                  n_refs;
@@ -759,24 +761,27 @@ typedef struct McdDegrainShared {
 } McdDegrainShared;
 
 static inline uint32_t mcd_compact_refs(const McdDegrainShared* sh, uint32_t p, size_t bidx, uint32_t x0_l,
-                                        uint32_t y0_l, uint32_t valid_w, uint32_t valid_h, uint32_t ssx, uint32_t ssy,
-                                        const uint16_t* w, const void** act_ptrs, int32_t* act_strides, uint16_t* act_w) {
+                                        uint32_t y0_l, uint32_t valid_w, uint32_t valid_h, uint32_t bw_p,
+                                        uint32_t bh_p, uint32_t ssx, uint32_t ssy, const uint16_t* w,
+                                        const void** act_ptrs, int32_t* act_strides, uint16_t* act_w) {
     uint32_t n_act = 0u;
     for (uint32_t r = 0; r < sh->n_refs; ++r) {
         if (!w[1u + r]) {
             continue;
         }
         const McdVector*  v  = &sh->results[r]->vecs[bidx];
-        const int32_t     vx = (sh->ref_vpel[r] == sh->ref_pel_val[r])
+        const int32_t     vx = sh->ref_same_pel[r]
             ? v->x
             : (v->x * (int32_t)sh->ref_pel_val[r]) / (int32_t)sh->ref_vpel[r];
-        const int32_t     vy = (sh->ref_vpel[r] == sh->ref_pel_val[r])
+        const int32_t     vy = sh->ref_same_pel[r]
             ? v->y
             : (v->y * (int32_t)sh->ref_pel_val[r]) / (int32_t)sh->ref_vpel[r];
         const int32_t     fx = mcd_floor_shr(((int32_t)x0_l << sh->ref_lpel[r]) + vx, ssx);
         const int32_t     fy = mcd_floor_shr(((int32_t)y0_l << sh->ref_lpel[r]) + vy, ssy);
         const McdPelView* pv = &sh->ref_views[r][p];
-        act_ptrs[n_act]      = mcd_pelview_locate(pv, fx, fy, valid_w, valid_h, pv->hpad, pv->vpad, &act_strides[n_act]);
+        act_ptrs[n_act]      = (valid_w == bw_p && valid_h == bh_p)
+            ? mcd_pelview_locate_clamped(pv, sh->ref_bounds[r][p], fx, fy, &act_strides[n_act])
+            : mcd_pelview_locate(pv, fx, fy, valid_w, valid_h, pv->hpad, pv->vpad, &act_strides[n_act]);
         act_w[n_act]         = w[1u + r];
         ++n_act;
     }
@@ -810,7 +815,8 @@ static void mcd_degrain_overlap_block_row(const McdDegrainShared* sh, const McdD
         int32_t     act_strides[MCD_MAX_REFS];
         uint16_t    act_w[MCD_MAX_REFS];
         const uint32_t n_act = mcd_compact_refs(
-            sh, p, bidx, x0_l, y0_l, valid_w, valid_h, pc->ssx, pc->ssy, w, act_ptrs, act_strides, act_w);
+            sh, p, bidx, x0_l, y0_l, valid_w, valid_h, pc->bw_p, pc->bh_p, pc->ssx, pc->ssy, w, act_ptrs, act_strides, act_w);
+        (void)tmp_blk;
 
         if (!sh->highbd) {
             const uint8_t* sptr = (const uint8_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
@@ -824,25 +830,19 @@ static void mcd_degrain_overlap_block_row(const McdDegrainShared* sh, const McdD
                                             valid_w,
                                             valid_h);
             } else {
-                svt_mcd_simd_degrain_blk_u8((uint8_t*)tmp_blk,
-                                            (int32_t)pc->bw_p,
-                                            sptr,
-                                            (int32_t)pc->sp->stride,
-                                            (const uint8_t* const*)act_ptrs,
-                                            act_strides,
-                                            n_act,
-                                            w[0],
-                                            act_w,
-                                            valid_w,
-                                            valid_h);
-                svt_mcd_simd_overlap_add_u8((uint16_t*)strip + x0_p,
-                                            (int32_t)pc->strip_stride,
-                                            (const uint8_t*)tmp_blk,
-                                            (int32_t)pc->bw_p,
-                                            win_ptr,
-                                            (int32_t)pc->bw_p,
-                                            valid_w,
-                                            valid_h);
+                svt_mcd_simd_degrain_ov_u8((uint16_t*)strip + x0_p,
+                                           (int32_t)pc->strip_stride,
+                                           sptr,
+                                           (int32_t)pc->sp->stride,
+                                           (const uint8_t* const*)act_ptrs,
+                                           act_strides,
+                                           n_act,
+                                           w[0],
+                                           act_w,
+                                           win_ptr,
+                                           (int32_t)pc->bw_p,
+                                           valid_w,
+                                           valid_h);
             }
         } else {
             const uint16_t* sptr = (const uint16_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
@@ -856,25 +856,19 @@ static void mcd_degrain_overlap_block_row(const McdDegrainShared* sh, const McdD
                                              valid_w,
                                              valid_h);
             } else {
-                svt_mcd_simd_degrain_blk_u16((uint16_t*)tmp_blk,
-                                             (int32_t)pc->bw_p,
-                                             sptr,
-                                             (int32_t)pc->sp->stride,
-                                             (const uint16_t* const*)act_ptrs,
-                                             act_strides,
-                                             n_act,
-                                             w[0],
-                                             act_w,
-                                             valid_w,
-                                             valid_h);
-                svt_mcd_simd_overlap_add_u16((uint32_t*)strip + x0_p,
-                                             (int32_t)pc->strip_stride,
-                                             (const uint16_t*)tmp_blk,
-                                             (int32_t)pc->bw_p,
-                                             win_ptr,
-                                             (int32_t)pc->bw_p,
-                                             valid_w,
-                                             valid_h);
+                svt_mcd_simd_degrain_ov_u16((uint32_t*)strip + x0_p,
+                                            (int32_t)pc->strip_stride,
+                                            sptr,
+                                            (int32_t)pc->sp->stride,
+                                            (const uint16_t* const*)act_ptrs,
+                                            act_strides,
+                                            n_act,
+                                            w[0],
+                                            act_w,
+                                            win_ptr,
+                                            (int32_t)pc->bw_p,
+                                            valid_w,
+                                            valid_h);
             }
         }
     }
@@ -923,7 +917,7 @@ static void mcd_degrain_stripe_job(void* ctx_ptr, uint32_t start, uint32_t end, 
                     int32_t     act_strides[MCD_MAX_REFS];
                     uint16_t    act_w[MCD_MAX_REFS];
                     const uint32_t n_act = mcd_compact_refs(
-                        sh, st->p, bidx, x0_l, y0_l, valid_w, valid_h, pc->ssx, pc->ssy, w, act_ptrs, act_strides, act_w);
+                        sh, st->p, bidx, x0_l, y0_l, valid_w, valid_h, pc->bw_p, pc->bh_p, pc->ssx, pc->ssy, w, act_ptrs, act_strides, act_w);
 
                     if (!sh->highbd) {
                         const uint8_t* sptr = (const uint8_t*)pc->sp->data + (size_t)y0_p * pc->sp->stride + x0_p;
@@ -1286,18 +1280,27 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
     const size_t esz     = highbd ? sizeof(uint16_t) : sizeof(uint8_t);
     const size_t acc_esz = highbd ? sizeof(uint32_t) : sizeof(uint16_t);
 
-    uint32_t   ref_pel_val[MCD_MAX_REFS];
-    uint32_t   ref_lpel[MCD_MAX_REFS];
-    uint32_t   ref_vpel[MCD_MAX_REFS];
-    McdPelView ref_views[MCD_MAX_REFS][MCD_MAX_PLANES];
+    uint32_t     ref_pel_val[MCD_MAX_REFS];
+    uint32_t     ref_lpel[MCD_MAX_REFS];
+    uint32_t     ref_vpel[MCD_MAX_REFS];
+    bool         ref_same_pel[MCD_MAX_REFS];
+    McdPelView   ref_views[MCD_MAX_REFS][MCD_MAX_PLANES];
+    McdPelBounds ref_bounds[MCD_MAX_REFS][MCD_MAX_PLANES];
     for (uint32_t r = 0; r < n_refs; ++r) {
         const McdPelSet* ps = (const McdPelSet*)refs[r]->pel;
         ref_pel_val[r]      = svt_mcd_pelset_pel(ps);
         ref_lpel[r]         = (ref_pel_val[r] == 1u) ? 0u : ((ref_pel_val[r] == 2u) ? 1u : 2u);
         ref_vpel[r] =
             (results[r]->pel == 1u || results[r]->pel == 2u || results[r]->pel == 4u) ? results[r]->pel : ref_pel_val[r];
+        ref_same_pel[r] = (ref_vpel[r] == ref_pel_val[r]);
         for (uint32_t p = 0; p < n_planes; ++p) {
+            const uint32_t ssx  = p ? center->x_ss : 0u;
+            const uint32_t ssy  = p ? center->y_ss : 0u;
+            const uint32_t bw_p = (blk_w >> ssx) > 0u ? (blk_w >> ssx) : 1u;
+            const uint32_t bh_p = (blk_h >> ssy) > 0u ? (blk_h >> ssy) : 1u;
             svt_mcd_pelset_get_view(ps, p, &ref_views[r][p]);
+            ref_bounds[r][p] = mcd_pelview_bounds(
+                &ref_views[r][p], bw_p, bh_p, ref_views[r][p].hpad, ref_views[r][p].vpad);
         }
     }
 
@@ -1414,9 +1417,11 @@ int svt_mcd_degrain_frame_cfg_ex(const McdFrame* center, const McdFrame* const* 
             center,
             results,
             ref_views,
+            ref_bounds,
             ref_pel_val,
             ref_lpel,
             ref_vpel,
+            ref_same_pel,
             pctx,
             stripes,
             n_refs,
@@ -1543,6 +1548,50 @@ void svt_mcd_simd_overlap_add_u16_c(uint32_t* dst, int32_t dst_stride, const uin
         const int16_t*  wrow = win + (ptrdiff_t)y * win_stride;
         for (uint32_t x = 0; x < bw; ++x) {
             drow[x] += ((uint32_t)srow[x] * (uint32_t)(uint16_t)wrow[x]) >> 6;
+        }
+    }
+}
+
+void svt_mcd_simd_degrain_ov_u8_c(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                                  const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                  uint16_t wsrc, const uint16_t* wrefs, const int16_t* win, int32_t win_stride,
+                                  uint32_t bw, uint32_t bh) {
+    for (uint32_t y = 0; y < bh; ++y) {
+        uint16_t*      drow = dst + (ptrdiff_t)y * dst_stride;
+        const uint8_t* srow = src + (ptrdiff_t)y * src_stride;
+        const int16_t* wrow = win + (ptrdiff_t)y * win_stride;
+        for (uint32_t x = 0; x < bw; ++x) {
+            uint16_t sum = (uint16_t)(128u + (uint16_t)srow[x] * wsrc);
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                if (wrefs[r]) {
+                    const uint8_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r];
+                    sum                 = (uint16_t)(sum + (uint16_t)rptr[x] * wrefs[r]);
+                }
+            }
+            const uint8_t v = (uint8_t)(sum >> 8);
+            drow[x]         = (uint16_t)(drow[x] + (uint16_t)(((uint32_t)v * (uint32_t)(uint16_t)wrow[x]) >> 6));
+        }
+    }
+}
+
+void svt_mcd_simd_degrain_ov_u16_c(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                                   const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                   uint16_t wsrc, const uint16_t* wrefs, const int16_t* win, int32_t win_stride,
+                                   uint32_t bw, uint32_t bh) {
+    for (uint32_t y = 0; y < bh; ++y) {
+        uint32_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+        const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+        const int16_t*  wrow = win + (ptrdiff_t)y * win_stride;
+        for (uint32_t x = 0; x < bw; ++x) {
+            uint32_t sum = 128u + (uint32_t)srow[x] * wsrc;
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                if (wrefs[r]) {
+                    const uint16_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r];
+                    sum += (uint32_t)rptr[x] * wrefs[r];
+                }
+            }
+            const uint16_t v = (uint16_t)(sum >> 8);
+            drow[x] += ((uint32_t)v * (uint32_t)(uint16_t)wrow[x]) >> 6;
         }
     }
 }

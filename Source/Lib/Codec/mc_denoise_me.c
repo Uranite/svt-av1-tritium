@@ -325,6 +325,29 @@ static inline int64_t me_motion_dist(const McdMeLevelCtx* lv, int32_t vx, int32_
     return (lv->lambda * (dx * dx + dy * dy)) >> 8;
 }
 
+static inline uint64_t me_eval_luma_noclamp(const McdMeLevelCtx* lv, int32_t vx, int32_t vy, uint64_t bound) {
+    const void* r0 = NULL;
+    int32_t     rs = 0;
+
+    if (lv->ref_pel) {
+        r0 = mcd_pelview_locate_fast(
+            &lv->ref_view[0], (lv->bx_origin[0] << lv->log_pel) + vx, (lv->by_origin[0] << lv->log_pel) + vy, &rs);
+    } else {
+        const McdPlane* ref = lv->refp[0];
+        const int32_t   rx  = lv->bx_origin[0] + vx;
+        const int32_t   ry  = lv->by_origin[0] + vy;
+        rs                  = (int32_t)ref->stride;
+        r0                  = (const uint8_t*)ref->data + ((ptrdiff_t)ry * rs + rx) * (lv->highbd ? 2 : 1);
+    }
+
+    if (lv->highbd) {
+        return lv->sad_y_u16(
+            (const uint16_t*)lv->cur_blk[0], lv->cur_stride[0], (const uint16_t*)r0, rs, lv->blk_w, lv->blk_h, bound);
+    }
+    return lv->sad_y_u8(
+        (const uint8_t*)lv->cur_blk[0], lv->cur_stride[0], (const uint8_t*)r0, rs, lv->blk_w, lv->blk_h, bound);
+}
+
 static inline uint64_t me_eval_luma(const McdMeLevelCtx* lv, int32_t vx, int32_t vy, uint64_t bound) {
     const void* r0 = NULL;
     int32_t     rs = 0;
@@ -404,7 +427,7 @@ static inline void me_check_mv_flags(McdMeLevelCtx* lv, int32_t vx, int32_t vy, 
         return;
     }
     const uint64_t bound_y = (uint64_t)(lv->min_cost - cost);
-    const int64_t  sad     = (int64_t)me_eval_luma(lv, vx, vy, bound_y);
+    const int64_t  sad     = (int64_t)me_eval_luma_noclamp(lv, vx, vy, bound_y);
     cost += sad + ((flags & CHECKMV_PENALTYNEW) ? ((lv->penalty_new * sad) >> 8) : 0);
     if (cost >= lv->min_cost) {
         return;
