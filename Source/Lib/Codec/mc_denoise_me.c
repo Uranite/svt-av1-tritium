@@ -2410,8 +2410,9 @@ fail:
 }
 
 int svt_mcd_me_chain_and_refine(const McdFrame* cur, const McdFrame* ref, const McdMeResult* fwd_a,
-                                const McdMeResult* fwd_b, const McdAnalyseCfg* acfg, const McdRecalcCfg* last_rcfg,
-                                const McdDegrainCfg* dcfg, McdBufPool* buf_pool, McdPool* workers, McdMeResult** out) {
+                                const McdMeResult* fwd_b, uint32_t d, const McdAnalyseCfg* acfg,
+                                const McdRecalcCfg* last_rcfg, const McdDegrainCfg* dcfg, McdBufPool* buf_pool,
+                                McdPool* workers, McdMeResult** out) {
     McdMeResult* res     = NULL;
     McdVector*   vecs    = NULL;
     int32_t*     seed_x  = NULL;
@@ -2424,7 +2425,7 @@ int svt_mcd_me_chain_and_refine(const McdFrame* cur, const McdFrame* ref, const 
     if (out) {
         *out = NULL;
     }
-    if (!cur || !ref || !fwd_a || !fwd_b || !fwd_a->vecs || !fwd_b->vecs || !out || !me_frames_ok(cur, ref)) {
+    if (d < 2u || !cur || !ref || !fwd_a || !fwd_b || !fwd_a->vecs || !fwd_b->vecs || !out || !me_frames_ok(cur, ref)) {
         return MCD_ERR_PARAM;
     }
     if (fwd_a->scene_change || fwd_b->scene_change) {
@@ -2503,9 +2504,10 @@ int svt_mcd_me_chain_and_refine(const McdFrame* cur, const McdFrame* ref, const 
                 seed_y[idx]         = my1 + me_rescale_to_pel(mv2.y, fwd_b_lpel, log_pel);
                 is_hole[idx]        = 0u;
             } else {
-                seed_x[idx]  = mx1 * 2;
-                seed_y[idx]  = my1 * 2;
-                is_hole[idx] = 1u;
+                const int64_t den = (int64_t)(d - 1u);
+                seed_x[idx]       = (int32_t)(((int64_t)mx1 * (int64_t)d) / den);
+                seed_y[idx]       = (int32_t)(((int64_t)my1 * (int64_t)d) / den);
+                is_hole[idx]      = 1u;
             }
         }
     }

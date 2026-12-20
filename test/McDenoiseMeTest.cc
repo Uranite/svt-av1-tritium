@@ -797,15 +797,15 @@ TEST(McDenoiseMeTest, ChainAndRefineAndFinestBandParallelMatchSerialAndSimdParit
 
         McdMeResult *ch_ser = nullptr, *ch_par = nullptr, *ch_c = nullptr;
         ASSERT_EQ(
-            svt_mcd_me_chain_and_refine(&f0.fr, &f2.fr, a_par, b_par, &pipe.analyse, &rcfg, &pipe.degrain, bp, nullptr, &ch_ser),
+            svt_mcd_me_chain_and_refine(&f0.fr, &f2.fr, a_par, b_par, 2u, &pipe.analyse, &rcfg, &pipe.degrain, bp, nullptr, &ch_ser),
             MCD_SUCCESS);
         ASSERT_EQ(
-            svt_mcd_me_chain_and_refine(&f0.fr, &f2.fr, a_par, b_par, &pipe.analyse, &rcfg, &pipe.degrain, bp, pool, &ch_par),
+            svt_mcd_me_chain_and_refine(&f0.fr, &f2.fr, a_par, b_par, 2u, &pipe.analyse, &rcfg, &pipe.degrain, bp, pool, &ch_par),
             MCD_SUCCESS);
 
         svt_aom_setup_common_rtcd_internal(0);
         ASSERT_EQ(
-            svt_mcd_me_chain_and_refine(&f0.fr, &f2.fr, a_par, b_par, &pipe.analyse, &rcfg, &pipe.degrain, bp, pool, &ch_c),
+            svt_mcd_me_chain_and_refine(&f0.fr, &f2.fr, a_par, b_par, 2u, &pipe.analyse, &rcfg, &pipe.degrain, bp, pool, &ch_c),
             MCD_SUCCESS);
         svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
 

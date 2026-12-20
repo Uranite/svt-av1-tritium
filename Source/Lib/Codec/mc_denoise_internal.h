@@ -114,7 +114,7 @@ int svt_mcd_me_invert_and_refine(const McdFrame* cur, const McdFrame* ref, const
                                  const McdAnalyseCfg* acfg, const McdRecalcCfg* last_rcfg, const McdDegrainCfg* dcfg,
                                  McdBufPool* buf_pool, McdPool* workers, McdMeResult** out);
 int svt_mcd_me_chain_and_refine(const McdFrame* cur, const McdFrame* ref, const McdMeResult* fwd_a,
-                                const McdMeResult* fwd_b, const McdAnalyseCfg* acfg,
+                                const McdMeResult* fwd_b, uint32_t d, const McdAnalyseCfg* acfg,
                                 const McdRecalcCfg* last_rcfg, const McdDegrainCfg* dcfg, McdBufPool* buf_pool,
                                 McdPool* workers, McdMeResult** out);
 

@@ -1718,7 +1718,7 @@ static int mcd_bufs_ensure_fwd_me(SvtMcdState* s, McdBufs* src_b, McdBufs* dst_b
                     const McdRecalcCfg* last_rcfg =
                         (s->pipe.num_recalc > 0u) ? &s->pipe.recalc[s->pipe.num_recalc - 1u] : NULL;
                     me_rc = svt_mcd_me_chain_and_refine(
-                        sfr_src, sfr_dst, fwd_a, fwd_b, &s->pipe.analyse, last_rcfg, &s->pipe.degrain, s->buf_pool,
+                        sfr_src, sfr_dst, fwd_a, fwd_b, d, &s->pipe.analyse, last_rcfg, &s->pipe.degrain, s->buf_pool,
                         s->pool, &res);
                 }
                 if (!can_chain || me_rc == MCD_ERR_PARAM) {
