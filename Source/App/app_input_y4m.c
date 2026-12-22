@@ -32,6 +32,7 @@ EbErrorType read_y4m_header(EbConfig* cfg) {
     unsigned long width = 0, height = 0;
     long          fr_n = 0, fr_d = 0, aspect_n = 0, aspect_d = 0;
     char          chroma[CHROMA_MAX] = "420", scan_type = 'p';
+    int64_t       length = 0;
 
     /* get first line after YUV4MPEG2 */
     if (!fgets(buffer, sizeof(buffer), cfg->input_file)) {
@@ -195,6 +196,16 @@ EbErrorType read_y4m_header(EbConfig* cfg) {
                 fprintf(stderr, "aspect_n = %ld\naspect_d = %ld\n", aspect_n, aspect_d);
             }
             break;
+        case 'X':
+            if (strncmp(tokstart, "LENGTH=", sizeof("LENGTH=") - 1) == 0) {
+                tokstart += sizeof("LENGTH=") - 1;
+                length = strtoll(tokstart, &tokstart, 10);
+                if (PRINT_HEADER) {
+                    fprintf(stderr, "length = %llu\n", length);
+                }
+                break;
+            }
+            // To default
         default:
             /* Unknown section: skip it */
             while (*tokstart != 0x20 && *tokstart != '\0') {
@@ -233,6 +244,10 @@ EbErrorType read_y4m_header(EbConfig* cfg) {
     } else {
         fprintf(cfg->error_log_file, "Error: %s chroma format not supported; use 420 or 444.\n", chroma);
         return EB_ErrorBadParameter;
+    }
+    
+    if (length > 0) {
+        cfg->frames_to_be_encoded = length;
     }
 
     return EB_ErrorNone;
