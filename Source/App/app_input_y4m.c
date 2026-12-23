@@ -246,8 +246,8 @@ EbErrorType read_y4m_header(EbConfig* cfg) {
         return EB_ErrorBadParameter;
     }
 
-    if (length > 0) {
-        cfg->frames_to_be_encoded = length;
+    if (length > 0 && cfg->frames_to_be_encoded <= 0) {
+        cfg->frames_to_be_encoded = length - cfg->frames_to_be_skipped;
     }
 
     return EB_ErrorNone;
