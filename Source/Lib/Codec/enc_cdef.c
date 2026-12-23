@@ -1186,6 +1186,31 @@ void finish_cdef_search(PictureControlSet* pcs) {
             pri_uv_strength = AOMMIN(pri_uv_strength, CDEF_PRI_STRENGTHS - 1);
             sec_uv_strength = AOMMIN(sec_uv_strength, CDEF_SEC_STRENGTHS - 1);
 
+            switch (ppcs->scs->static_config.alt_cdef) {
+            case 3:
+                pri_y_strength  = AOMMIN(pri_y_strength, 1);
+                sec_y_strength  = 0;
+                pri_uv_strength = 0;
+                sec_uv_strength = 0;
+                break;
+            case 2:
+                pri_y_strength  = AOMMIN(pri_y_strength, 4);
+                sec_y_strength  = 0;
+                pri_uv_strength = AOMMIN(pri_uv_strength, 2);
+                sec_uv_strength = 0;
+                break;
+            case 1:
+                pri_y_strength  = AOMMIN(pri_y_strength, 4);
+                sec_y_strength  = AOMMIN(sec_y_strength, 1);
+                if (sec_y_strength > pri_y_strength) {
+                    sec_y_strength = 0;
+                }
+                pri_uv_strength = AOMMIN(pri_uv_strength, 2);
+                sec_uv_strength = 0;
+                break;
+            default: break;
+            }
+
             frm_hdr->cdef_params.cdef_y_strength[i]  = pri_y_strength * CDEF_SEC_STRENGTHS + sec_y_strength;
             frm_hdr->cdef_params.cdef_uv_strength[i] = pri_uv_strength * CDEF_SEC_STRENGTHS + sec_uv_strength;
         }
