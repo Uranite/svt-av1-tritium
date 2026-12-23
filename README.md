@@ -1,8 +1,8 @@
 # SVT-AV1-Tritium
 
-SVT-AV1-Tritium is a fork of SVT-AV1-HDR aiming to incorporate features from SVT-AV1-PSYEX and SVT-AV1-Essential. Most notably, SVT-AV1-Tritium has scene detection and auto tiling from Essential.
+SVT-AV1-Tritium is a fork of SVT-AV1-HDR created to reunite the fragmented feature sets of the two main SVT-AV1 forks, SVT-AV1-HDR and SVT-AV1-Essential, into one encoder.
 
-SVT-AV1-Tritium (and SVT-AV1-HDR) is the Scalable Video Technology for AV1 (SVT-AV1 Encoder) with perceptual enhancements for psychovisually optimal SDR and HDR AV1 encoding. The goal is to create the best encoding implementation for perceptual quality with AV1, with additional optimizations for HDR encoding and content with film grain.
+SVT-AV1-Tritium is built on SVT-AV1-HDR, which is the Scalable Video Technology for AV1 (SVT-AV1 Encoder) with perceptual enhancements for psychovisually optimal SDR and HDR AV1 encoding. The goal is to create the best encoding implementation for perceptual quality with AV1, with additional optimizations for HDR content and content with film grain.
 
 ## Downloads
 
@@ -12,7 +12,7 @@ Additionally, standalone EncApp builds optimized with LTO + PGO can be found [he
 
 ## Quick Overview
 
-SVT-AV1-Tritium inherits SVT-AV1-HDR's defaults, which were chosen to strike a good balance between **detail retention** and **artifact prevention** across a wide variety of content (e.g. live action, animation and screen recordings).
+SVT-AV1-Tritium inherits most of SVT-AV1-HDR's defaults, which were chosen to strike a good balance between **detail retention** and **artifact prevention** across a wide variety of content (e.g. live action, animation and screen recordings).
 
 For the majority of use cases, only three parameters are required to be adjusted: tuning mode, CRF and preset.
 
