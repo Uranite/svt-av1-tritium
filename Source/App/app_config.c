@@ -1206,6 +1206,7 @@ ConfigDescription config_entry_specific[] = {
      "grain size]"},
 
 #endif
+#if CONFIG_ENABLE_GPL_MVUTENSILS
     {MC_DENOISE_TOKEN,
      "Motion-compensated temporal denoising of the input picture (runs before encoding), default is 0 [0: off, "
      "1: on]"},
@@ -1238,7 +1239,7 @@ ConfigDescription config_entry_specific[] = {
      "Fast motion search with MV reuse and 8-bit MSB search for >8-bit inputs, default is 0 [0: off, 1: on]"},
 
     {MC_DENOISE_MEM_LIMIT_TOKEN, "Soft budget for live mc-denoise slab allocations in MiB, default is 0 [0: auto]"},
-
+#endif
     // --- start: SUPER-RESOLUTION SUPPORT
     {SUPERRES_MODE_INPUT,
      "Enable super-resolution mode, refer to the super-resolution section in the user guide, "
