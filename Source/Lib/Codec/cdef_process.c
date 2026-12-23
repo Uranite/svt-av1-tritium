@@ -889,6 +889,36 @@ static INLINE uint8_t cdef_scale_strength(uint8_t strength, uint8_t scaling) {
     return pri_strength * CDEF_SEC_STRENGTHS + sec_strength;
 }
 
+static INLINE uint8_t cdef_clamp_alt_strength(uint8_t strength, uint8_t alt_cdef, bool is_chroma) {
+    int pri_strength = strength / CDEF_SEC_STRENGTHS;
+    int sec_strength = strength % CDEF_SEC_STRENGTHS;
+
+    switch (alt_cdef) {
+    case 3:
+        pri_strength = is_chroma ? 0 : AOMMIN(pri_strength, 1);
+        sec_strength = 0;
+        break;
+    case 2:
+        pri_strength = is_chroma ? AOMMIN(pri_strength, 2) : AOMMIN(pri_strength, 4);
+        sec_strength = 0;
+        break;
+    case 1:
+        pri_strength = is_chroma ? AOMMIN(pri_strength, 2) : AOMMIN(pri_strength, 4);
+        if (is_chroma) {
+            sec_strength = 0;
+        } else {
+            sec_strength = AOMMIN(sec_strength, 1);
+            if (sec_strength > pri_strength) {
+                sec_strength = 0;
+            }
+        }
+        break;
+    default:
+        break;
+    }
+    return pri_strength * CDEF_SEC_STRENGTHS + sec_strength;
+}
+
 static void finalize_cdef_strengths(PictureParentControlSet* ppcs, bool cdef_enabled) {
     CdefParams*   params = &ppcs->frm_hdr.cdef_params;
     const int32_t count  = ppcs->nb_cdef_strengths;
@@ -901,11 +931,18 @@ static void finalize_cdef_strengths(PictureParentControlSet* ppcs, bool cdef_ena
         svt_memcpy(ref->ref_cdef_strengths[1], params->cdef_uv_strength, count);
     }
 
-    const uint8_t scaling = ppcs->scs->static_config.cdef_scaling;
+    const uint8_t scaling  = ppcs->scs->static_config.cdef_scaling;
+    const int8_t  alt_cdef = ppcs->scs->static_config.alt_cdef;
     if (cdef_enabled && scaling != 15) {
         for (int32_t i = 0; i < count; ++i) {
-            params->cdef_y_strength[i]  = cdef_scale_strength(params->cdef_y_strength[i], scaling);
-            params->cdef_uv_strength[i] = cdef_scale_strength(params->cdef_uv_strength[i], scaling);
+            uint8_t y  = cdef_scale_strength(params->cdef_y_strength[i], scaling);
+            uint8_t uv = cdef_scale_strength(params->cdef_uv_strength[i], scaling);
+            if (alt_cdef >= 1 && alt_cdef <= 3) {
+                y  = cdef_clamp_alt_strength(y, (uint8_t)alt_cdef, false);
+                uv = cdef_clamp_alt_strength(uv, (uint8_t)alt_cdef, true);
+            }
+            params->cdef_y_strength[i]  = y;
+            params->cdef_uv_strength[i] = uv;
         }
     }
 }
