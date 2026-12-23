@@ -2452,15 +2452,16 @@ void svt_mcd_state_destroy(void** state_ptr) {
         memset(&ps, 0, sizeof(ps));
         svt_mcd_buf_pool_get_stats(s->buf_pool, &ps);
         SVT_INFO("MC denoiser stats: frames=%" PRIu64 " pre_us=%" PRIu64 " search_us=%" PRIu64 " pel_us=%" PRIu64
-                 " me_us=%" PRIu64 " degrain_us=%" PRIu64 " total_us=%" PRIu64 " | pool_hits=%" PRIu64
-                 " pool_misses=%" PRIu64 " pool_evictions=%" PRIu64 " pool_peak_bytes=%zu pool_live_peak=%zu\n",
+                 " me_us=%" PRIu64 " degrain_us=%" PRIu64 " total_us=%" PRIu64,
                  atomic_load_explicit(&s->stat_frames, memory_order_relaxed),
                  atomic_load_explicit(&s->stat_t_pre_us, memory_order_relaxed),
                  atomic_load_explicit(&s->stat_t_search_us, memory_order_relaxed),
                  atomic_load_explicit(&s->stat_t_pel_us, memory_order_relaxed),
                  atomic_load_explicit(&s->stat_t_me_us, memory_order_relaxed),
                  atomic_load_explicit(&s->stat_t_degrain_us, memory_order_relaxed),
-                 atomic_load_explicit(&s->stat_t_total_us, memory_order_relaxed),
+                 atomic_load_explicit(&s->stat_t_total_us, memory_order_relaxed));
+        SVT_INFO("MC denoiser pool stats: hits=%" PRIu64 " misses=%" PRIu64 " evictions=%" PRIu64
+                 " peak_bytes=%zu live_peak=%zu\n",
                  ps.hits,
                  ps.misses,
                  ps.evictions,
