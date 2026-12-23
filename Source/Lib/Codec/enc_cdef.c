@@ -113,9 +113,11 @@ uint64_t svt_aom_compute_cdef_dist_16bit_c(const uint16_t* dst, int32_t dstride,
 }
 
 uint64_t compute_cdef_dist_sad_mse_16bit(uint16_t* dst, int32_t dstride, uint16_t* src, const CdefList* dlist,
-                                         int32_t cdef_count, int32_t coeff_shift) {
+                                         int32_t cdef_count, BlockSize bsize, int32_t coeff_shift,
+                                         uint8_t subsampling_factor) {
     int32_t  bi, bx, by;
     uint64_t sad = 0;
+    uint64_t mse;
 
     for (bi = 0; bi < cdef_count; bi++) {
         by = dlist[bi].by;
@@ -123,10 +125,10 @@ uint64_t compute_cdef_dist_sad_mse_16bit(uint16_t* dst, int32_t dstride, uint16_
 
         sad += sad_16b_kernel(&src[bi << (3 + 3)], 8, &dst[(by << 3) * dstride + (bx << 3)], dstride, 8, 8);
     }
-    const uint64_t sse = svt_compute_cdef_dist_16bit(dst, dstride, src, dlist, cdef_count, BLOCK_8X8, coeff_shift, 1);
-    // Preserve the original 10-bit weighting of SAD / 4 + normalized SSE / 2
-    // Round once after combining the terms
-    return ((sad << 1) + (sse << coeff_shift)) >> (coeff_shift + 1);
+    mse = svt_compute_cdef_dist_16bit(dst, dstride, src, dlist, cdef_count, bsize, coeff_shift, subsampling_factor)
+        << (2 * coeff_shift);
+
+    return ((sad << 2) + (mse >> 1)) >> (2 * coeff_shift);
 }
 
 uint64_t svt_aom_compute_cdef_dist_8bit_c(const uint8_t* dst8, int32_t dstride, const uint8_t* src8,
@@ -168,9 +170,11 @@ uint64_t svt_aom_compute_cdef_dist_8bit_c(const uint8_t* dst8, int32_t dstride, 
 }
 
 uint64_t compute_cdef_dist_sad_mse_8bit(const uint8_t* dst8, int32_t dstride, const uint8_t* src8,
-                                        const CdefList* dlist, int32_t cdef_count) {
+                                        const CdefList* dlist, int32_t cdef_count, BlockSize bsize,
+                                        int32_t coeff_shift, uint8_t subsampling_factor) {
     int32_t  bi, bx, by;
     uint64_t sad = 0;
+    uint64_t mse;
 
     for (bi = 0; bi < cdef_count; bi++) {
         by = dlist[bi].by;
@@ -178,8 +182,10 @@ uint64_t compute_cdef_dist_sad_mse_8bit(const uint8_t* dst8, int32_t dstride, co
 
         sad += svt_nxm_sad_kernel(&src8[bi << (3 + 3)], 8, &dst8[(by << 3) * dstride + (bx << 3)], dstride, 8, 8);
     }
-    const uint64_t sse = svt_compute_cdef_dist_8bit(dst8, dstride, src8, dlist, cdef_count, BLOCK_8X8, 0, 1);
-    return sad + (sse >> 1);
+    mse = svt_compute_cdef_dist_8bit(dst8, dstride, src8, dlist, cdef_count, bsize, coeff_shift, subsampling_factor)
+        << (2 * coeff_shift);
+
+    return ((sad << 2) + (mse >> 1)) >> (2 * coeff_shift);
 }
 
 int32_t svt_sb_compute_cdef_list(PictureControlSet* pcs, const Av1Common* const cm, int32_t mi_row, int32_t mi_col,
@@ -1087,24 +1093,31 @@ void finish_cdef_search(PictureControlSet* pcs) {
     }
     uint64_t zero_cost = RDCOST(lambda, av1_cost_literal(CDEF_STRENGTH_BITS * 2), zero_dist << 4);
 
-    // Use the signalling bias to choose the number of strengths
-    const int min_index_bits   = pcs->scs->static_config.alt_cdef ? (ppcs->is_ref ? 3 : 1) : 0;
-    uint64_t  best_cost        = UINT64_MAX;
-    uint64_t  selected_rd_cost = zero_cost;
+    // Search for different numbers of signalling bits
+    uint64_t best_tot_mse = (uint64_t)1 << 63;
     for (i = 0; i <= 3; i++) {
         int32_t best_lev0[CDEF_MAX_STRENGTHS] = {0};
         int32_t best_lev1[CDEF_MAX_STRENGTHS] = {0};
         nb_strengths                          = 1 << i;
         uint64_t tot_mse                      = joint_strength_search_dual(
             best_lev0, best_lev1, nb_strengths, mse, sb_count, start_gi, end_gi);
-
-        const int      table_bits = nb_strengths * CDEF_STRENGTH_BITS * 2;
-        const int      total_bits = sb_count * AOMMAX(i, min_index_bits) + table_bits;
+        /* Count superblock signalling cost. */
+        uint8_t biased_i;
+        if (pcs->scs->static_config.alt_cdef) {
+            if (ppcs->is_ref) {
+                biased_i = AOMMAX(i, 3);
+            } else {
+                biased_i = AOMMAX(i, 1);
+            }
+        } else {
+            biased_i = i;
+        }
+        const int      total_bits = sb_count * biased_i + nb_strengths * CDEF_STRENGTH_BITS * 2;
+        const int      rate_cost  = av1_cost_literal(total_bits);
         const uint64_t dist       = tot_mse * 16;
-        const uint64_t cost       = RDCOST(lambda, av1_cost_literal(total_bits), dist);
-        if (cost < best_cost) {
-            best_cost        = cost;
-            selected_rd_cost = RDCOST(lambda, av1_cost_literal(sb_count * i + table_bits), dist);
+        tot_mse                   = RDCOST(lambda, rate_cost, dist);
+        if (tot_mse < best_tot_mse) {
+            best_tot_mse     = tot_mse;
             nb_strength_bits = i;
             for (int32_t j = 0; j < 1 << nb_strength_bits; j++) {
                 frm_hdr->cdef_params.cdef_y_strength[j]  = best_lev0[j];
@@ -1113,8 +1126,7 @@ void finish_cdef_search(PictureControlSet* pcs) {
         }
     }
 
-    // Use the actual signalling cost to measure improvement for the reference-frame heuristic
-    pcs->cdef_dist_dev = selected_rd_cost >= zero_cost ? 0 : (int32_t)(1000 - (1000 * selected_rd_cost) / zero_cost);
+    pcs->cdef_dist_dev = zero_cost == 0 ? 0 : (int32_t)(1000 - ((1000 * best_tot_mse) / zero_cost));
     nb_strengths       = 1 << nb_strength_bits;
 
     frm_hdr->cdef_params.cdef_bits = nb_strength_bits;

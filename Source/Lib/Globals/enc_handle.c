@@ -4399,6 +4399,15 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
             scs->static_config.cdef_scaling = 15;
         }
     }
+    if (scs->static_config.cdef_level != 0 && scs->static_config.alt_cdef > 1 &&
+        !(scs->static_config.pred_structure == LOW_DELAY)) {
+        SVT_WARN("CDEF level is set to 1, or full CDEF decision, when alt-cdef is >= 2\n");
+        scs->static_config.cdef_level = 1;
+    }
+    if (scs->static_config.alt_cdef && scs->static_config.cdef_scaling != 15) {
+        SVT_WARN("alt-cdef is enabled; cdef-scaling will be ignored.\n");
+        scs->static_config.cdef_scaling = 15;
+    }
     if (scs->static_config.enable_dlf_flag != 0 && scs->static_config.alt_dlf > 1 &&
         !(scs->static_config.pred_structure == LOW_DELAY)) {
         SVT_WARN("DLF level is set to 1, or full DLF decision, when alt-dlf is >= 2\n");
