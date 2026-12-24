@@ -13,6 +13,7 @@
 #if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -832,29 +833,28 @@ static EbErrorType set_injector_frame_rate(EbConfig* cfg, const char* token, con
 }
 
 static EbErrorType set_crop(EbConfig* cfg, const char* token, const char* value) {
-    (void)token;
-    if (!value || !*value) {
-        fprintf(stderr, "Error: --crop requires a value (W:H[:X[:Y]])\n");
-        return EB_ErrorBadParameter;
+    int         crop[4] = {0, 0, -1, -1};
+    int         count   = 0;
+    const char* ptr     = value;
+    while (ptr && *ptr && count < 4) {
+        char* end;
+        long  val = strtol(ptr, &end, 10);
+        if (end == ptr || val < 0 || val > INT_MAX || (val & 1) || (*end && *end != ':')) {
+            return validate_error(EB_ErrorBadParameter, token, value);
+        }
+        crop[count++] = (int)val;
+        ptr           = *end ? end + 1 : end;
+        if (*end && !*ptr) {
+            return validate_error(EB_ErrorBadParameter, token, value);
+        }
     }
-    int cw = -1, ch = -1, cx = -1, cy = -1;
-    int n = sscanf(value, "%d:%d:%d:%d", &cw, &ch, &cx, &cy);
-    if (n < 2 || cw <= 0 || ch <= 0) {
-        fprintf(stderr, "Error: Invalid crop value '%s'. Expected W:H[:X[:Y]]\n", value);
-        return EB_ErrorBadParameter;
+    if (count < 2 || (ptr && *ptr) || !crop[0] || !crop[1]) {
+        return validate_error(EB_ErrorBadParameter, token, value);
     }
-    if ((cx < 0 && n >= 3) || (cy < 0 && n >= 4)) {
-        fprintf(stderr, "Error: Crop offsets cannot be negative\n");
-        return EB_ErrorBadParameter;
-    }
-    if ((cw & 1) || (ch & 1) || ((cx & 1) && n >= 3) || ((cy & 1) && n >= 4)) {
-        fprintf(stderr, "Error: Crop dimensions and offsets must be even\n");
-        return EB_ErrorBadParameter;
-    }
-    cfg->crop_w = cw;
-    cfg->crop_h = ch;
-    cfg->crop_x = (n >= 3) ? cx : -1;
-    cfg->crop_y = (n >= 4) ? cy : -1;
+    cfg->crop_w = crop[0];
+    cfg->crop_h = crop[1];
+    cfg->crop_x = crop[2];
+    cfg->crop_y = crop[3];
     return EB_ErrorNone;
 }
 
@@ -947,8 +947,8 @@ ConfigDescription config_entry_global_options[] = {
     {FORCED_MAX_FRAME_HEIGHT_TOKEN, "Maximum frame height value to force, default is 0 [4-8704]"},
 
     {CROP_TOKEN,
-     "Crop the input video before encoding. Format: W:H[:X[:Y]] (omitted offsets are auto-centered). Requires FFMS2 "
-     "input"},
+     "Crop FFMS2 input, W:H[:X[:Y]]. Omitted offsets are centered; dimensions and offsets must be even. "
+     "Cannot be combined with resizing"},
 
     {NUMBER_OF_PICTURES_TOKEN,
      "Number of frames to encode. If `n` is larger than the input, the encoder will loop back and "
@@ -2077,15 +2077,8 @@ static EbErrorType app_verify_config(EbConfig* app_cfg) {
         return_error = EB_ErrorBadParameter;
     }
 
-    if ((app_cfg->crop_w > 0 || app_cfg->crop_h > 0) && !app_cfg->use_ffms2) {
-        if (app_cfg->input_file_is_fifo) {
-            fprintf(app_cfg->error_log_file,
-                    "Error: crop only works with container inputs (mp4, mkv, etc). "
-                    "Please crop the video stream prior to piping.\n");
-        } else {
-            fprintf(app_cfg->error_log_file,
-                    "Error: crop only works with container inputs (mp4, mkv, etc), not yuv/y4m.\n");
-        }
+    if (app_cfg->crop_w && !app_cfg->use_ffms2) {
+        fprintf(app_cfg->error_log_file, "Error: crop requires an FFMS2 container input (mp4, mkv, etc.)\n");
         return_error = EB_ErrorBadParameter;
     }
 

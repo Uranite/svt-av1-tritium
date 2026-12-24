@@ -513,33 +513,27 @@ static EbErrorType init_ffms2(EbConfig* app_cfg) {
         return EB_ErrorBadParameter;
     }
 
-    int src_width  = test_frame->EncodedWidth;
-    int src_height = test_frame->EncodedHeight;
-
-    if (app_cfg->crop_w > 0 && app_cfg->crop_h > 0) {
+    const int src_width  = test_frame->EncodedWidth;
+    const int src_height = test_frame->EncodedHeight;
+    if (app_cfg->crop_w) {
+        if (app_cfg->crop_w > src_width || app_cfg->crop_h > src_height) {
+            fprintf(stderr, "Error: Crop dimensions exceed source dimensions\n");
+            FFMS_DestroyVideoSource(video_source);
+            FFMS_DestroyIndex(index);
+            return EB_ErrorBadParameter;
+        }
         if (app_cfg->crop_x == -1) {
             app_cfg->crop_x = ((src_width - app_cfg->crop_w) / 2) & ~1;
         }
         if (app_cfg->crop_y == -1) {
             app_cfg->crop_y = ((src_height - app_cfg->crop_h) / 2) & ~1;
         }
-
-        if (app_cfg->crop_w + app_cfg->crop_x > src_width || app_cfg->crop_h + app_cfg->crop_y > src_height) {
-            fprintf(stderr,
-                    "Error: Crop region %dx%d+%d+%d exceeds source dimensions %dx%d\n",
-                    app_cfg->crop_w,
-                    app_cfg->crop_h,
-                    app_cfg->crop_x,
-                    app_cfg->crop_y,
-                    src_width,
-                    src_height);
+        if (app_cfg->crop_x > src_width - app_cfg->crop_w || app_cfg->crop_y > src_height - app_cfg->crop_h) {
+            fprintf(stderr, "Error: Crop region exceeds source dimensions\n");
             FFMS_DestroyVideoSource(video_source);
             FFMS_DestroyIndex(index);
             return EB_ErrorBadParameter;
         }
-    }
-
-    if (app_cfg->crop_w > 0 && app_cfg->crop_h > 0) {
         if ((app_cfg->config.source_width && app_cfg->config.source_width != (uint32_t)app_cfg->crop_w) ||
             (app_cfg->config.source_height && app_cfg->config.source_height != (uint32_t)app_cfg->crop_h)) {
             fprintf(stderr, "Error: Cropping and resizing cannot be combined\n");
@@ -643,7 +637,7 @@ static EbErrorType init_ffms2(EbConfig* app_cfg) {
 
     if (FFMS_SetOutputFormatV2(video_source,
                                pixfmts,
-                               app_cfg->crop_w ? src_width : (int)app_cfg->config.source_width,
+                               app_cfg->crop_w ? src_width : (int)app_cfg->input_padded_width,
                                app_cfg->crop_h ? src_height : (int)app_cfg->config.source_height,
                                FFMS_RESIZER_BILINEAR,
                                &err_info)) {
@@ -671,15 +665,9 @@ static EbErrorType init_ffms2(EbConfig* app_cfg) {
             props->NumFrames,
             (double)props->FPSNumerator / props->FPSDenominator);
 
-    if (app_cfg->crop_w > 0 && app_cfg->crop_h > 0) {
-        fprintf(stderr,
-                "FFMS2: Cropped from %dx%d to %dx%d\n",
-                test_frame->EncodedWidth,
-                test_frame->EncodedHeight,
-                app_cfg->config.source_width,
-                app_cfg->config.source_height);
-    } else if (app_cfg->config.source_width != (uint32_t)test_frame->EncodedWidth ||
-               app_cfg->config.source_height != (uint32_t)test_frame->EncodedHeight) {
+    if (!app_cfg->crop_w &&
+        (app_cfg->config.source_width != (uint32_t)test_frame->EncodedWidth ||
+         app_cfg->config.source_height != (uint32_t)test_frame->EncodedHeight)) {
         fprintf(stderr,
                 "FFMS2: Scaled from %dx%d to %dx%d\n",
                 test_frame->EncodedWidth,
@@ -743,13 +731,10 @@ static EbErrorType preload_frames_ffms2(EbConfig* app_cfg) {
         const uint8_t* src_u = frame->Data[1];
         const uint8_t* src_v = frame->Data[2];
 
-        if (app_cfg->crop_w > 0 && app_cfg->crop_h > 0) {
-            const int crop_x = app_cfg->crop_x;
-            const int crop_y = app_cfg->crop_y;
-            const int bps    = 2;
-            src_y += crop_y * frame->Linesize[0] + crop_x * bps;
-            src_u += (crop_y >> 1) * frame->Linesize[1] + (crop_x >> 1) * bps;
-            src_v += (crop_y >> 1) * frame->Linesize[2] + (crop_x >> 1) * bps;
+        if (app_cfg->crop_w) {
+            src_y += (size_t)app_cfg->crop_y * frame->Linesize[0] + app_cfg->crop_x * 2;
+            src_u += (size_t)(app_cfg->crop_y >> 1) * frame->Linesize[1] + app_cfg->crop_x;
+            src_v += (size_t)(app_cfg->crop_y >> 1) * frame->Linesize[2] + app_cfg->crop_x;
         }
 
         for (uint32_t y = 0; y < height; y++) {
