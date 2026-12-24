@@ -833,23 +833,43 @@ static EbErrorType set_injector_frame_rate(EbConfig* cfg, const char* token, con
 }
 
 static EbErrorType set_crop(EbConfig* cfg, const char* token, const char* value) {
+    (void)token;
+    if (!value || !*value) {
+        fprintf(stderr, "Error: --crop requires a value (W:H[:X[:Y]])\n");
+        return EB_ErrorBadParameter;
+    }
     int         crop[4] = {0, 0, -1, -1};
     int         count   = 0;
     const char* ptr     = value;
     while (ptr && *ptr && count < 4) {
         char* end;
         long  val = strtol(ptr, &end, 10);
-        if (end == ptr || val < 0 || val > INT_MAX || (val & 1) || (*end && *end != ':')) {
-            return validate_error(EB_ErrorBadParameter, token, value);
+        if (end == ptr || (*end && *end != ':')) {
+            fprintf(stderr, "Error: Invalid crop value '%s'. Expected W:H[:X[:Y]]\n", value);
+            return EB_ErrorBadParameter;
+        }
+        if (val < 0) {
+            fprintf(stderr, "Error: Crop dimensions and offsets cannot be negative\n");
+            return EB_ErrorBadParameter;
+        }
+        if (val > INT_MAX) {
+            fprintf(stderr, "Error: Crop dimensions and offsets are out of range\n");
+            return EB_ErrorBadParameter;
+        }
+        if (val & 1) {
+            fprintf(stderr, "Error: Crop dimensions and offsets must be even\n");
+            return EB_ErrorBadParameter;
         }
         crop[count++] = (int)val;
         ptr           = *end ? end + 1 : end;
         if (*end && !*ptr) {
-            return validate_error(EB_ErrorBadParameter, token, value);
+            fprintf(stderr, "Error: Invalid crop value '%s'. Expected W:H[:X[:Y]]\n", value);
+            return EB_ErrorBadParameter;
         }
     }
     if (count < 2 || (ptr && *ptr) || !crop[0] || !crop[1]) {
-        return validate_error(EB_ErrorBadParameter, token, value);
+        fprintf(stderr, "Error: Invalid crop value '%s'. Expected W:H[:X[:Y]]\n", value);
+        return EB_ErrorBadParameter;
     }
     cfg->crop_w = crop[0];
     cfg->crop_h = crop[1];

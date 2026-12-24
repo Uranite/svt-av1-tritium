@@ -665,9 +665,15 @@ static EbErrorType init_ffms2(EbConfig* app_cfg) {
             props->NumFrames,
             (double)props->FPSNumerator / props->FPSDenominator);
 
-    if (!app_cfg->crop_w &&
-        (app_cfg->config.source_width != (uint32_t)test_frame->EncodedWidth ||
-         app_cfg->config.source_height != (uint32_t)test_frame->EncodedHeight)) {
+    if (app_cfg->crop_w) {
+        fprintf(stderr,
+                "FFMS2: Cropped from %dx%d to %dx%d\n",
+                test_frame->EncodedWidth,
+                test_frame->EncodedHeight,
+                app_cfg->config.source_width,
+                app_cfg->config.source_height);
+    } else if (app_cfg->config.source_width != (uint32_t)test_frame->EncodedWidth ||
+               app_cfg->config.source_height != (uint32_t)test_frame->EncodedHeight) {
         fprintf(stderr,
                 "FFMS2: Scaled from %dx%d to %dx%d\n",
                 test_frame->EncodedWidth,
