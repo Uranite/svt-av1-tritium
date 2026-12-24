@@ -41,6 +41,16 @@ For additional docs (build instructions, documentation, usage, etc.), see the [S
 
 ## Feature Additions
 
+### SVT-AV1-Tritium
+
+- `--mc-denoise` *0 and 1*
+
+Motion-compensated temporal denoising applied to the input before encoding, using MVUtensils for motion estimation and temporal degraining with a DFTTest spatial prefilter. The default is 0. Requires a build with `-DENABLE_GPL_MVUTENSILS=ON`, which makes the resulting binaries GPL-3.0-or-later.
+
+- `--mc-denoise-chain` *string*
+
+Semicolon-separated stage chain (`pre=`, `search=`, `comp=`, `super`, `super_comp`, `analyse`, `recalc`, `degrain`) that overrides the flat `--mc-denoise-*` options. See [Docs/Parameters.md](Docs/Parameters.md) and [Docs/Appendix-Mc-Denoise.md](Docs/Appendix-Mc-Denoise.md) for the full reference.
+
 ### From [SVT-AV1-HDR-Personalized](https://github.com/Clybius/svt-av1-hdr-personalized)
 
 - `--enable-daala` *0 to 4*
