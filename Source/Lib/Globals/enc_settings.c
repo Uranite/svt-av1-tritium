@@ -1651,9 +1651,9 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
              config->mastering_display.max_luma != 0)); // reintroduce enable-hdr param?
 
         SVT_INFO("SVT [config]: color primaries / transfer characts / matrix coeffs \t\t: %s / %s / %s \n",
-                 matrix_coefficients_to_str(config->matrix_coefficients),
                  color_primaries_to_str(config->color_primaries),
-                 transfer_characteristics_to_str(config->transfer_characteristics));
+                 transfer_characteristics_to_str(config->transfer_characteristics),
+                 matrix_coefficients_to_str(config->matrix_coefficients));
 
         SVT_INFO("SVT [config]: preset / tune / pred struct \t\t\t\t\t: %d / %s%s / %s\n",
                  config->enc_mode,
