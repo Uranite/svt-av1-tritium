@@ -1092,6 +1092,23 @@ static INLINE void copy_fast_luma(ModeDecisionCandidateBuffer* bf, const BlockGe
 }
 #endif
 
+static uint64_t fast_loop_daala_dist(PictureControlSet* pcs, ModeDecisionContext* ctx, EbPictureBufferDesc* input_pic,
+                                     uint32_t input_origin_index, EbPictureBufferDesc* pred) {
+    const uint32_t qindex = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+    return svt_spatial_full_distortion_daala_kernel(input_pic->y_buffer,
+                                                    input_origin_index,
+                                                    input_pic->y_stride,
+                                                    pred->y_buffer,
+                                                    0,
+                                                    pred->y_stride,
+                                                    ctx->blk_geom->bwidth,
+                                                    ctx->blk_geom->bheight,
+                                                    SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT,
+                                                    qindex,
+                                                    1)
+        << 4;
+}
+
 static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureControlSet* pcs, ModeDecisionContext* ctx,
                                 EbPictureBufferDesc* input_pic, BlockLocation* loc) {
     const uint32_t input_origin_index = loc->input_origin_index;
@@ -1221,6 +1238,9 @@ static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureCon
                 cand_bf->fast_luma_rate = obmc_fast_luma_rate;
                 *(cand_bf->fast_cost)   = RDCOST(
                     full_lambda, cand_bf->fast_luma_rate + cand_bf->fast_chroma_rate, luma_fast_dist);
+            }
+            if (ctx->tune_daala_level >= 4) {
+                *(cand_bf->fast_cost) += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
             }
             if (simple_translation_cost < *(cand_bf->fast_cost)) {
                 // Restore the simple-translation results
@@ -1440,22 +1460,7 @@ static void fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlS
     cand_bf->valid_luma_pred = ref_y ? 0 : 1;
 
     if (ctx->tune_daala_level >= 4) {
-        const uint32_t qindex     = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
-        uint64_t       daala_dist = svt_spatial_full_distortion_daala_kernel(input_pic->y_buffer,
-                                                                             input_origin_index,
-                                                                             input_pic->y_stride,
-                                                                             pred->y_buffer,
-                                                                             0,
-                                                                             pred->y_stride,
-                                                                             ctx->blk_geom->bwidth,
-                                                                             ctx->blk_geom->bheight,
-                                                                             SVT_EFFECTIVE_HBD_MD(ctx->hbd_md)
-                                                                                 ? EB_TEN_BIT
-                                                                                 : EB_EIGHT_BIT,
-                                                                             qindex,
-                                                                             1);
-        daala_dist <<= 4;
-        *(cand_bf->fast_cost) += daala_dist;
+        *(cand_bf->fast_cost) += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
     }
 
     if (SVT_EFFECTIVE_OBMC(ctx->obmc_ctrls.enabled) && ctx->obmc_ctrls.trans_face_off == 1) {
