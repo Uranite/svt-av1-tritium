@@ -1093,14 +1093,14 @@ static INLINE void copy_fast_luma(ModeDecisionCandidateBuffer* bf, const BlockGe
 #endif
 
 static uint64_t fast_loop_daala_dist(PictureControlSet* pcs, ModeDecisionContext* ctx, EbPictureBufferDesc* input_pic,
-                                     uint32_t input_origin_index, EbPictureBufferDesc* pred) {
+                                     uint32_t input_origin_index, const uint8_t* pred_y, uint32_t pred_stride) {
     const uint32_t qindex = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
     return svt_spatial_full_distortion_daala_kernel(input_pic->y_buffer,
                                                     input_origin_index,
                                                     input_pic->y_stride,
-                                                    pred->y_buffer,
+                                                    (uint8_t*)pred_y,
                                                     0,
-                                                    pred->y_stride,
+                                                    pred_stride,
                                                     ctx->blk_geom->bwidth,
                                                     ctx->blk_geom->bheight,
                                                     SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT,
@@ -1177,7 +1177,8 @@ static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureCon
 
             uint64_t obmc_daala_dist = 0;
             if (ctx->tune_daala_level >= 4) {
-                obmc_daala_dist = fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
+                obmc_daala_dist = fast_loop_daala_dist(
+                    pcs, ctx, input_pic, input_origin_index, pred->y_buffer, pred->y_stride);
             }
 
             // Distortion
@@ -1446,7 +1447,9 @@ static void fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlS
         luma_fast_dist = cand_bf->luma_fast_dist << 4;
     }
     if (ctx->tune_daala_level >= 4) {
-        luma_fast_dist += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
+        const uint8_t* daala_pred_y = ref_y ? (const uint8_t*)ref_y : pred->y_buffer;
+        const uint32_t daala_stride = ref_y ? ref_y_stride : pred->y_stride;
+        luma_fast_dist += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, daala_pred_y, daala_stride);
     }
     if (threshold != UINT16_MAX && best != UINT64_MAX) {
         const uint64_t distortion_cost = RDCOST(full_lambda, 0, luma_fast_dist);
