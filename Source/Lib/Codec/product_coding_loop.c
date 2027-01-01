@@ -1175,6 +1175,11 @@ static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureCon
 #endif
             svt_aom_inter_pu_prediction_av1_obmc(SVT_EFFECTIVE_HBD_MD(ctx->hbd_md), ctx, pcs, cand_bf);
 
+            uint64_t obmc_daala_dist = 0;
+            if (ctx->tune_daala_level >= 4) {
+                obmc_daala_dist = fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
+            }
+
             // Distortion
             if (ctx->mds0_ctrls.mds0_dist_type == SSD) {
                 cand_bf->luma_fast_dist = svt_spatial_full_distortion_kernel_facade(input_pic->y_buffer,
@@ -1207,6 +1212,7 @@ static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureCon
                 }
 
                 luma_fast_dist = cand_bf->luma_fast_dist << (SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? 0 : 4);
+                luma_fast_dist += obmc_daala_dist;
 
                 // Fast Cost
                 cand_bf->fast_luma_rate = obmc_fast_luma_rate;
@@ -1235,12 +1241,10 @@ static void obmc_trans_face_off(ModeDecisionCandidateBuffer* cand_bf, PictureCon
                 // and full lambda is set with the expectation the variance is a squared metric shifted by 4 (the same
                 // shift is applied to sse in the full loop)
                 luma_fast_dist          = cand_bf->luma_fast_dist << 4;
+                luma_fast_dist += obmc_daala_dist;
                 cand_bf->fast_luma_rate = obmc_fast_luma_rate;
                 *(cand_bf->fast_cost)   = RDCOST(
                     full_lambda, cand_bf->fast_luma_rate + cand_bf->fast_chroma_rate, luma_fast_dist);
-            }
-            if (ctx->tune_daala_level >= 4) {
-                *(cand_bf->fast_cost) += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
             }
             if (simple_translation_cost < *(cand_bf->fast_cost)) {
                 // Restore the simple-translation results
@@ -1441,6 +1445,9 @@ static void fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlS
         // shift is applied to sse in the full loop)
         luma_fast_dist = cand_bf->luma_fast_dist << 4;
     }
+    if (ctx->tune_daala_level >= 4) {
+        luma_fast_dist += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
+    }
     if (threshold != UINT16_MAX && best != UINT64_MAX) {
         const uint64_t distortion_cost = RDCOST(full_lambda, 0, luma_fast_dist);
         if (100 * ((int64_t)distortion_cost - (int64_t)best) > (int64_t)best * threshold) {
@@ -1458,10 +1465,6 @@ static void fast_loop_core(ModeDecisionCandidateBuffer* cand_bf, PictureControlS
             pcs, ctx, cand_bf, full_lambda, luma_fast_dist);
     }
     cand_bf->valid_luma_pred = ref_y ? 0 : 1;
-
-    if (ctx->tune_daala_level >= 4) {
-        *(cand_bf->fast_cost) += fast_loop_daala_dist(pcs, ctx, input_pic, input_origin_index, pred);
-    }
 
     if (SVT_EFFECTIVE_OBMC(ctx->obmc_ctrls.enabled) && ctx->obmc_ctrls.trans_face_off == 1) {
         obmc_trans_face_off(cand_bf, pcs, ctx, input_pic, loc);
