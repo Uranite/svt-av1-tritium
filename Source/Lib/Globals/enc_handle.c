@@ -4329,15 +4329,6 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
         scs->static_config.film_grain_denoise_strength = 0;
     }
 #endif
-#if CONFIG_ENABLE_FILM_GRAIN
-    if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength == -1 &&
-        scs->static_config.film_grain_denoise_apply) {
-        SVT_WARN(
-            "--film-grain-denoise is ignored with --mc-denoise: the picture being encoded is already "
-            "denoised by mc-denoise.\n");
-    }
-#endif
-
     // no future minigop is used for lowdelay prediction structure
     if (allintra || scs->static_config.pred_structure == LOW_DELAY) {
         scs->lad_mg = scs->tpl_lad_mg = 0;
@@ -4518,6 +4509,13 @@ static void set_param_based_on_input(SequenceControlSet* scs) {
             SVT_WARN("Noise size signal is going to be ignored when noise strength level is 0.\n");
             scs->static_config.noise_size = -1;
         }
+    }
+
+    if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength != 0 &&
+        scs->static_config.film_grain_denoise_apply) {
+        SVT_WARN(
+            "--film-grain-denoise is ignored with --mc-denoise: the picture being encoded is already "
+            "denoised by mc-denoise.\n");
     }
 
     bool    disallow_nsq  = true;
@@ -4891,13 +4889,6 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
     scs->static_config.mc_denoise_fast       = config_struct->mc_denoise_fast;
     scs->static_config.mc_denoise_mem_limit  = config_struct->mc_denoise_mem_limit;
-    if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
-        SVT_WARN(
-            "Both mc-denoise and film-grain denoising are enabled. The motion-compensated denoiser runs first, and "
-            "the film grain estimation then works on already denoised pixels, which degrades the grain estimate. "
-            "Use --film-grain -1 (automatic) instead: it estimates grain from the original pixels and lets "
-            "mc-denoise serve as the denoise pass.\n");
-    }
 
     // MD Parameters
     scs->enable_hbd_mode_decision = SVT_EFFECTIVE_BIT_DEPTH(config_struct->encoder_bit_depth) > 8 ? DEFAULT : 0;

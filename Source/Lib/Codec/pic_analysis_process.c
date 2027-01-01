@@ -450,15 +450,16 @@ static int32_t apply_denoise_2d(SequenceControlSet* scs, PictureParentControlSet
                                 EbPictureBufferDesc* inputPicturePointer) {
     AomDenoiseAndModel*     denoise_and_model;
     DenoiseAndModelInitData fg_init_data;
-    fg_init_data.encoder_bit_depth    = pcs->enhanced_pic->bit_depth;
-    fg_init_data.encoder_color_format = pcs->enhanced_pic->color_format;
+    fg_init_data.encoder_bit_depth    = inputPicturePointer->bit_depth;
+    fg_init_data.encoder_color_format = inputPicturePointer->color_format;
     fg_init_data.noise_level          = scs->static_config.film_grain_denoise_strength;
-    fg_init_data.width                = pcs->enhanced_pic->width;
-    fg_init_data.height               = pcs->enhanced_pic->height;
-    fg_init_data.y_stride             = pcs->enhanced_pic->y_stride;
-    fg_init_data.u_stride             = pcs->enhanced_pic->u_stride;
-    fg_init_data.v_stride             = pcs->enhanced_pic->v_stride;
-    fg_init_data.denoise_apply        = scs->static_config.film_grain_denoise_apply;
+    fg_init_data.width                = inputPicturePointer->width;
+    fg_init_data.height               = inputPicturePointer->height;
+    fg_init_data.y_stride             = inputPicturePointer->y_stride;
+    fg_init_data.u_stride             = inputPicturePointer->u_stride;
+    fg_init_data.v_stride             = inputPicturePointer->v_stride;
+    fg_init_data.denoise_apply        = inputPicturePointer == pcs->mcd_fgs_pic ? 0
+                                                                                : scs->static_config.film_grain_denoise_apply;
     fg_init_data.adaptive_film_grain  = scs->static_config.adaptive_film_grain;
     EB_NEW(denoise_and_model, svt_aom_denoise_and_model_ctor, (EbPtr)&fg_init_data);
 
@@ -477,7 +478,7 @@ static EbErrorType denoise_estimate_film_grain(SequenceControlSet* scs, PictureP
 
     FrameHeader* frm_hdr = &pcs->frm_hdr;
 
-    EbPictureBufferDesc* input_pic         = pcs->enhanced_pic;
+    EbPictureBufferDesc* input_pic         = pcs->mcd_fgs_pic ? pcs->mcd_fgs_pic : pcs->enhanced_pic;
     frm_hdr->film_grain_params.apply_grain = 0;
 
     if (scs->static_config.film_grain_denoise_strength > 0) {
@@ -2130,9 +2131,10 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
         EncodeContext* enc_ctx = pcs->scs->enc_ctx;
         if (enc_ctx->mcd_state) {
 #if CONFIG_ENABLE_FILM_GRAIN
-            // auto FGS: snapshot before arrival hook (may denoise now); overlays/fgs_table skip
-            if (pcs->scs->static_config.film_grain_denoise_strength == -1 && !pcs->scs->static_config.fgs_table &&
-                !pcs->is_overlay) {
+            // film grain: snapshot before arrival hook (may denoise now); overlays/fgs_table/events skip
+            if ((pcs->scs->static_config.film_grain_denoise_strength == -1 ||
+                 pcs->scs->static_config.film_grain_denoise_strength > 0) &&
+                !pcs->scs->static_config.fgs_table && !pcs->is_overlay && !pcs->has_film_grain_event) {
                 svt_aom_pad_picture_to_multiple_of_min_blk_size_dimensions(pcs->scs, pcs->enhanced_pic);
                 const EbErrorType snap_err = mcd_fgs_snapshot(pcs);
                 if (snap_err != EB_ErrorNone) {

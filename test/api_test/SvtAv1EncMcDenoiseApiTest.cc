@@ -286,6 +286,21 @@ TEST(McDenoisePipelineApiTest, TargetUserChainWithAutoFilmGrainCompletes) {
     EXPECT_FALSE(bs.empty());
 }
 
+TEST(McDenoisePipelineApiTest, TargetUserChainWithManualFilmGrainCompletes) {
+    McDenoiseParam prm{"TargetChainManualFilmGrain",
+                       RANDOM_ACCESS,
+                       10,
+                       4,
+                       false,
+                       10,
+                       kTargetUserChain,
+                       8,
+                       UINT64_MAX};
+    std::vector<uint8_t> bs;
+    ASSERT_TRUE(encode_mc_denoise(prm, &bs));
+    EXPECT_FALSE(bs.empty());
+}
+
 TEST(McDenoisePipelineApiTest, TargetUserChainSimdMatchesScalarBitExact) {
     McDenoiseParam p_simd{"ChainSimd",
                           RANDOM_ACCESS,

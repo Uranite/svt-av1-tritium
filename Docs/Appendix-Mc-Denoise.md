@@ -10,8 +10,8 @@
 
 ```mermaid
 flowchart TD
-    IN["Input Frame i (PA Entry)"] --> FGS{"--film-grain -1?"}
-    FGS -- Yes --> SNAP["Snapshot Pre-Denoise Pixels (for Auto FGS)"]
+    IN["Input Frame i (PA Entry)"] --> FGS{"--film-grain != 0?"}
+    FGS -- Yes --> SNAP["Snapshot Pre-Denoise Pixels (for Film Grain)"]
     SNAP --> RING
     FGS -- No --> RING["Copy to Pooled Ring Buffer & Order by Watermark"]
 
@@ -37,7 +37,7 @@ flowchart TD
     WB --> PA["Picture Analysis Stats -> Picture Decision -> AV1 Encode"]
 ```
 
-1. **Pre-denoise snapshot (`--film-grain -1`):** If automatic film grain synthesis is enabled, the raw frame is snapshotted before denoising so grain parameters are estimated from the original noise while the encoder compresses the denoised frame.
+1. **Pre-denoise snapshot (`--film-grain -1` or `--film-grain x > 0`):** If film grain synthesis is enabled, the raw frame is snapshotted before denoising so grain parameters are estimated from the original noise while the encoder compresses the denoised frame.
 2. **Deterministic sliding window:** Because PA is multithreaded, frames can arrive out of order. `mc-denoise` copies each frame into a 64B-aligned pooled ring buffer and advances a contiguous arrival watermark in picture order. Frame `i` is held until its full `[i - tr, i + tr]` window has arrived (or EOS flushes remaining frames), guaranteeing bit-exact output regardless of thread scheduling. (`LOW_DELAY` and `--avif 1` disable holding.)
 3. **Per-frame cached stage DAG:** Each frame is reused as a reference by up to `2 * tr` neighbors. Its spatial prefilters (`pre=`, `search=`, `comp=`) and subpixel super pyramids are tracked as a per-frame dependency graph (`UNBUILT -> BUILDING -> READY`) and computed at most once—either eagerly in the background on the internal work-stealing thread pool (`McdPool`) or on demand. When `search=` and `comp=` share identical pixels and `super` settings, a single pyramid is shared.
 4. **Motion estimation & refinement:** For every in-bounds neighbor `j` in `[i - tr, i + tr]` (`j != i`), `analyse` performs coarse-to-fine block matching (SAD or Hadamard SATD) on the search pyramids, followed by 0–4 `recalc` passes on finer block grids.
