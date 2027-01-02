@@ -391,6 +391,15 @@ static inline double daala_tile_score_md_uncached(const uint32_t varx_arr[9], co
     return OD_CAL_MD_SQ * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_vars(varx_arr, vary_arr));
 }
 
+static double daala_dist_qscale(int qindex, int activity_masking) {
+    if (activity_masking) {
+        return daala_activity_qscale(qindex);
+    }
+    return qindex >= 128 ? 1.4 + (0.9 - 1.4) * (qindex - 128) / (209 - 128)
+        : qindex <= 43   ? 1.5 + (2.0 - 1.5) * (qindex - 43) / (16 - 43)
+                         : 1.5 + (1.4 - 1.5) * (qindex - 43) / (128 - 43);
+}
+
 double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking) {
     assert(bsize_w >= 8 && bsize_h >= 8 && (bsize_w % 8) == 0 && (bsize_h % 8) == 0);
 
@@ -419,14 +428,59 @@ double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_
         }
     }
 
-    if (activity_masking) {
-        sum *= daala_activity_qscale(qindex);
-    } else {
-        sum *= qindex >= 128 ? 1.4 + (0.9 - 1.4) * (qindex - 128) / (209 - 128)
-            : qindex <= 43   ? 1.5 + (2.0 - 1.5) * (qindex - 43) / (16 - 43)
-                             : 1.5 + (1.4 - 1.5) * (qindex - 43) / (128 - 43);
+    return sum * daala_dist_qscale(qindex, activity_masking);
+}
+
+double svt_aom_od_compute_dist_u8_strided(const uint8_t* x, uint32_t x_stride, const uint8_t* y, uint32_t y_stride,
+                                          int bsize_w, int bsize_h, int qindex, int activity_masking) {
+    assert(bsize_w >= 8 && bsize_h >= 8 && (bsize_w % 8) == 0 && (bsize_h % 8) == 0);
+
+    DECLARE_ALIGNED(16, od_coeff, tmp[MAX_TX_SQUARE]);
+    DECLARE_ALIGNED(16, od_coeff, e_lp[MAX_TX_SQUARE]);
+
+    svt_aom_od_compute_diff_and_filter_h_u8(x, x_stride, y, y_stride, tmp, bsize_w, bsize_w, bsize_h);
+    svt_aom_od_filter_v(tmp, bsize_w, e_lp, bsize_w, bsize_w, bsize_h);
+
+    double sum = 0.0;
+    for (int i = 0; i < bsize_h; i += 8) {
+        for (int j = 0; j < bsize_w; j += 8) {
+            uint32_t varx_arr[9];
+            uint32_t vary_arr[9];
+            uint64_t sum_e_lp_sq;
+            svt_aom_od_compute_var_8x8_u8(&x[i * x_stride + j], x_stride, varx_arr);
+            svt_aom_od_compute_var_y_and_dist_8x8_u8(
+                &y[i * y_stride + j], y_stride, &e_lp[i * bsize_w + j], bsize_w, vary_arr, &sum_e_lp_sq);
+            sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, activity_masking);
+        }
     }
-    return sum;
+
+    return sum * daala_dist_qscale(qindex, activity_masking);
+}
+
+double svt_aom_od_compute_dist_u10_strided(const uint16_t* x, uint32_t x_stride, const uint16_t* y, uint32_t y_stride,
+                                           int bsize_w, int bsize_h, int qindex, int activity_masking) {
+    assert(bsize_w >= 8 && bsize_h >= 8 && (bsize_w % 8) == 0 && (bsize_h % 8) == 0);
+
+    DECLARE_ALIGNED(16, od_coeff, tmp[MAX_TX_SQUARE]);
+    DECLARE_ALIGNED(16, od_coeff, e_lp[MAX_TX_SQUARE]);
+
+    svt_aom_od_compute_diff_and_filter_h_u10(x, x_stride, y, y_stride, tmp, bsize_w, bsize_w, bsize_h);
+    svt_aom_od_filter_v(tmp, bsize_w, e_lp, bsize_w, bsize_w, bsize_h);
+
+    double sum = 0.0;
+    for (int i = 0; i < bsize_h; i += 8) {
+        for (int j = 0; j < bsize_w; j += 8) {
+            uint32_t varx_arr[9];
+            uint32_t vary_arr[9];
+            uint64_t sum_e_lp_sq;
+            svt_aom_od_compute_var_8x8_u10(&x[i * x_stride + j], x_stride, varx_arr);
+            svt_aom_od_compute_var_y_and_dist_8x8_u10(
+                &y[i * y_stride + j], y_stride, &e_lp[i * bsize_w + j], bsize_w, vary_arr, &sum_e_lp_sq);
+            sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, activity_masking);
+        }
+    }
+
+    return sum * daala_dist_qscale(qindex, activity_masking);
 }
 
 double svt_aom_od_compute_dist_md_cached(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h,

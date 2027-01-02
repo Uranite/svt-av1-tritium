@@ -49,6 +49,7 @@ set(all_files
     convolve_avx512.c
     copy_wxh_avx512.c
     convolve_avx512.h
+    daala_dist_avx512.c
     encodetxb_avx512.c
     hadamard_path_avx512.c
     highbd_fwd_txfm_AVX512.c

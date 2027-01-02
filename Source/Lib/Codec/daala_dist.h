@@ -36,6 +36,10 @@ typedef struct DaalaSourceCache {
 
 double svt_aom_daala_fast_pow_neg_1_3(double x);
 double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking);
+double svt_aom_od_compute_dist_u8_strided(const uint8_t* x, uint32_t x_stride, const uint8_t* y, uint32_t y_stride,
+                                          int bsize_w, int bsize_h, int qindex, int activity_masking);
+double svt_aom_od_compute_dist_u10_strided(const uint16_t* x, uint32_t x_stride, const uint16_t* y, uint32_t y_stride,
+                                           int bsize_w, int bsize_h, int qindex, int activity_masking);
 double svt_aom_od_compute_dist_md(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h);
 double svt_aom_od_compute_dist_md_cached(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h,
                                          DaalaSourceCache* src_cache);

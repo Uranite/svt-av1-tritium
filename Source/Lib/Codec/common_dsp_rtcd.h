@@ -2176,6 +2176,20 @@ void svt_aom_od_compute_var_y_and_dist_8x8_u8_avx2(const uint8_t *y, uint32_t y_
 void svt_aom_od_compute_var_y_and_dist_8x8_u10_sse4_1(const uint16_t *y, uint32_t y_stride, const int32_t *e_lp, uint32_t e_lp_stride, uint32_t *vary, uint64_t *sum_e_lp_sq);
 void svt_aom_od_compute_var_y_and_dist_8x8_u10_avx2(const uint16_t *y, uint32_t y_stride, const int32_t *e_lp, uint32_t e_lp_stride, uint32_t *vary, uint64_t *sum_e_lp_sq);
 
+#if EN_AVX512_SUPPORT
+void svt_aom_od_compute_diff_and_filter_h_avx512(const uint16_t *x, uint32_t x_stride, const uint16_t *y, uint32_t y_stride, int32_t *tmp, uint32_t tmp_stride, uint32_t width, uint32_t height);
+void svt_aom_od_compute_diff_and_filter_h_u8_avx512(const uint8_t *x, uint32_t x_stride, const uint8_t *y, uint32_t y_stride, int32_t *tmp, uint32_t tmp_stride, uint32_t width, uint32_t height);
+void svt_aom_od_compute_diff_and_filter_h_u10_avx512(const uint16_t *x, uint32_t x_stride, const uint16_t *y, uint32_t y_stride, int32_t *tmp, uint32_t tmp_stride, uint32_t width, uint32_t height);
+void svt_aom_od_filter_v_avx512(const int32_t *tmp, uint32_t tmp_stride, int32_t *e_lp, uint32_t e_lp_stride, uint32_t width, uint32_t height);
+void svt_aom_od_compute_var_and_dist_8x8_avx512(const uint16_t *x, uint32_t x_stride, const uint16_t *y, uint32_t y_stride, const int32_t *e_lp, uint32_t e_lp_stride, uint32_t *varx, uint32_t *vary, uint64_t *sum_e_lp_sq);
+void svt_aom_od_compute_var_8x8_avx512(const uint16_t *x, uint32_t x_stride, uint32_t *varx);
+void svt_aom_od_compute_var_8x8_u8_avx512(const uint8_t *x, uint32_t x_stride, uint32_t *varx);
+void svt_aom_od_compute_var_8x8_u10_avx512(const uint16_t *x, uint32_t x_stride, uint32_t *varx);
+void svt_aom_od_compute_var_y_and_dist_8x8_avx512(const uint16_t *y, uint32_t y_stride, const int32_t *e_lp, uint32_t e_lp_stride, uint32_t *vary, uint64_t *sum_e_lp_sq);
+void svt_aom_od_compute_var_y_and_dist_8x8_u8_avx512(const uint8_t *y, uint32_t y_stride, const int32_t *e_lp, uint32_t e_lp_stride, uint32_t *vary, uint64_t *sum_e_lp_sq);
+void svt_aom_od_compute_var_y_and_dist_8x8_u10_avx512(const uint16_t *y, uint32_t y_stride, const int32_t *e_lp, uint32_t e_lp_stride, uint32_t *vary, uint64_t *sum_e_lp_sq);
+#endif
+
 void svt_aom_blend_a64_vmask_sse4_1(uint8_t *dst, uint32_t dst_stride, const uint8_t *src0, uint32_t src0_stride, const uint8_t *src1, uint32_t src1_stride, const uint8_t *mask, int w, int h);
 
 void svt_aom_blend_a64_hmask_sse4_1(uint8_t *dst, uint32_t dst_stride, const uint8_t *src0, uint32_t src0_stride, const uint8_t *src1, uint32_t src1_stride, const uint8_t *mask, int w, int h);

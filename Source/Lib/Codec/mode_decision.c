@@ -4236,25 +4236,44 @@ static uint64_t svt_spatial_daala_impl(uint8_t* input, uint32_t input_offset, ui
     }
 
     const uint32_t tile_size = MAX_TX_SIZE;
-    if (soft_md && area_width >= 8 && area_height >= 8 && (area_width & 7u) == 0 && (area_height & 7u) == 0 &&
+    if (area_width >= 8 && area_height >= 8 && (area_width & 7u) == 0 && (area_height & 7u) == 0 &&
         area_width <= tile_size && area_height <= tile_size) {
         if (bit_depth == 8) {
-            return (uint64_t)svt_aom_od_compute_dist_md_u8_strided(input + input_offset,
-                                                                   input_stride,
-                                                                   recon + recon_offset,
-                                                                   recon_stride,
-                                                                   (int)area_width,
-                                                                   (int)area_height,
-                                                                   src_cache);
+            double total = soft_md
+                ? svt_aom_od_compute_dist_md_u8_strided(input + input_offset,
+                                                        input_stride,
+                                                        recon + recon_offset,
+                                                        recon_stride,
+                                                        (int)area_width,
+                                                        (int)area_height,
+                                                        src_cache)
+                : svt_aom_od_compute_dist_u8_strided(input + input_offset,
+                                                     input_stride,
+                                                     recon + recon_offset,
+                                                     recon_stride,
+                                                     (int)area_width,
+                                                     (int)area_height,
+                                                     qindex,
+                                                     activity_masking);
+            return (uint64_t)total;
         }
         if (bit_depth == 10) {
-            double total = svt_aom_od_compute_dist_md_u10_strided((const uint16_t*)input + input_offset,
-                                                                  input_stride,
-                                                                  (const uint16_t*)recon + recon_offset,
-                                                                  recon_stride,
-                                                                  (int)area_width,
-                                                                  (int)area_height,
-                                                                  src_cache);
+            double total = soft_md
+                ? svt_aom_od_compute_dist_md_u10_strided((const uint16_t*)input + input_offset,
+                                                         input_stride,
+                                                         (const uint16_t*)recon + recon_offset,
+                                                         recon_stride,
+                                                         (int)area_width,
+                                                         (int)area_height,
+                                                         src_cache)
+                : svt_aom_od_compute_dist_u10_strided((const uint16_t*)input + input_offset,
+                                                      input_stride,
+                                                      (const uint16_t*)recon + recon_offset,
+                                                      recon_stride,
+                                                      (int)area_width,
+                                                      (int)area_height,
+                                                      qindex,
+                                                      activity_masking);
             return ((uint64_t)total) << 4;
         }
     }

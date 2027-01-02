@@ -956,16 +956,16 @@ TEST_P(DaalaDiffFilterHU8Test, Speed) {
 }
 
 TEST(DaalaAuxKernelsTest, VarAndVarYDistParity) {
-    SVTRandom rnd10(0, 1023);
-    SVTRandom rnde(-10000, 10000);
+    SVTRandom      rnd10(0, 1023);
+    SVTRandom      rnde(-100000, 100000);
     const uint32_t xs = 19, ys = 23, es = 13;
     uint16_t       x16[xs * 8], y16[ys * 8], x10[xs * 8], y10[ys * 8];
     uint8_t        x8[xs * 8], y8[ys * 8];
     int32_t        e_lp[es * 8];
     for (int i = 0; i < 8; ++i) {
         for (int j = 0; j < 8; ++j) {
-            uint16_t xv = (uint16_t)rnd10.random();
-            uint16_t yv = (uint16_t)rnd10.random();
+            uint16_t xv      = (uint16_t)rnd10.random();
+            uint16_t yv      = (uint16_t)rnd10.random();
             x10[i * xs + j]  = xv;
             y10[i * ys + j]  = yv;
             x16[i * xs + j]  = xv >> 2;
@@ -982,29 +982,32 @@ TEST(DaalaAuxKernelsTest, VarAndVarYDistParity) {
         for (int k = 0; k < 9; ++k) ASSERT_EQ(vref[k], vtst[k]) << name << " k=" << k;
     };
 
-    // diff_and_filter_h_u10 across aligned and unaligned sizes
-    const uint32_t dims[][2] = {{8, 8}, {7, 4}, {12, 8}, {16, 16}, {20, 12}, {32, 32}, {64, 64}};
+    const uint32_t dims[][2] = {
+        {1, 1}, {2, 2}, {7, 4}, {8, 8}, {12, 8}, {15, 3}, {16, 16}, {17, 5}, {20, 12},
+        {31, 4}, {32, 32}, {33, 6}, {64, 64}};
     for (const auto &dm : dims) {
         const uint32_t w = dm[0], h = dm[1], xst = w + 11, yst = w + 15, tst = w + 7;
         const int32_t  kGuard = 0x5A3C1E2D;
-        uint16_t      *xa     = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * xst * h);
-        uint16_t      *ya     = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * yst * h);
+        uint16_t      *xa     = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * (xst * h + 3));
+        uint16_t      *ya     = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * (yst * h + 5));
         int32_t       *tr     = (int32_t *)svt_aom_memalign(32, sizeof(int32_t) * tst * (h + 1));
         int32_t       *tt     = (int32_t *)svt_aom_memalign(32, sizeof(int32_t) * tst * (h + 1));
+        uint16_t      *xo     = xa + 1;
+        uint16_t      *yo     = ya + 3;
         for (uint32_t i = 0; i < h; ++i) {
             for (uint32_t j = 0; j < w; ++j) {
-                xa[i * xst + j] = (uint16_t)rnd10.random();
-                ya[i * yst + j] = (uint16_t)rnd10.random();
+                xo[i * xst + j] = (uint16_t)rnd10.random();
+                yo[i * yst + j] = (uint16_t)rnd10.random();
             }
         }
         std::fill(tr, tr + tst * (h + 1), kGuard);
-        svt_aom_od_compute_diff_and_filter_h_u10_c(xa, xst, ya, yst, tr, tst, w, h);
+        svt_aom_od_compute_diff_and_filter_h_u10_c(xo, xst, yo, yst, tr, tst, w, h);
         for (int impl = 0; impl < 2; ++impl) {
             std::fill(tt, tt + tst * (h + 1), kGuard);
             if (impl == 0) {
-                svt_aom_od_compute_diff_and_filter_h_u10_sse4_1(xa, xst, ya, yst, tt, tst, w, h);
+                svt_aom_od_compute_diff_and_filter_h_u10_sse4_1(xo, xst, yo, yst, tt, tst, w, h);
             } else {
-                svt_aom_od_compute_diff_and_filter_h_u10_avx2(xa, xst, ya, yst, tt, tst, w, h);
+                svt_aom_od_compute_diff_and_filter_h_u10_avx2(xo, xst, yo, yst, tt, tst, w, h);
             }
             for (uint32_t i = 0; i < h; ++i) {
                 for (uint32_t j = 0; j < w; ++j) ASSERT_EQ(tr[i * tst + j], tt[i * tst + j]);
@@ -1060,6 +1063,274 @@ TEST(DaalaAuxKernelsTest, VarAndVarYDistParity) {
     chk_v("var_y_dist_u10_avx2");
     ASSERT_EQ(sref, stst);
 }
+
+TEST(DaalaAuxKernelsTest, EdgeCasesOverflowAndUnaligned) {
+    // Deterministic edge patterns: zero, max 8-bit/10-bit, checkerboard, large e_lp (> sqrt(INT32_MAX)).
+    const uint32_t xs = 17, ys = 19, es = 11;
+    uint8_t        x8_buf[xs * 8 + 7], y8_buf[ys * 8 + 7];
+    uint16_t       x10_buf[xs * 8 + 5], y10_buf[ys * 8 + 5];
+    uint16_t       x16_buf[xs * 8 + 5], y16_buf[ys * 8 + 5];
+    int32_t        e_buf[es * 8 + 3];
+    // Deliberately unaligned sub-pointers.
+    uint8_t  *x8  = x8_buf + 3;
+    uint8_t  *y8  = y8_buf + 5;
+    uint16_t *x10 = x10_buf + 1;
+    uint16_t *y10 = y10_buf + 3;
+    uint16_t *x16 = x16_buf + 1;
+    uint16_t *y16 = y16_buf + 3;
+    int32_t  *e   = e_buf + 1;
+
+    for (int pat = 0; pat < 4; ++pat) {
+        for (uint32_t i = 0; i < 8; ++i) {
+            for (uint32_t j = 0; j < 8; ++j) {
+                uint8_t  vx8 = 0, vy8 = 0;
+                uint16_t vx10 = 0, vy10 = 0;
+                int32_t  ev = 0;
+                if (pat == 1) {
+                    vx8 = 255; vy8 = 0;
+                    vx10 = 1023; vy10 = 0;
+                    ev = 50127;
+                } else if (pat == 2) {
+                    vx8 = ((i ^ j) & 1) ? 255 : 0;
+                    vy8 = ((i ^ j) & 1) ? 0 : 255;
+                    vx10 = ((i ^ j) & 1) ? 1023 : 0;
+                    vy10 = ((i ^ j) & 1) ? 0 : 1023;
+                    ev = ((i ^ j) & 1) ? -50127 : 50127;
+                } else if (pat == 3) {
+                    vx8 = 255; vy8 = 255;
+                    vx10 = 1023; vy10 = 1023;
+                    ev = (i & 1) ? -1000000 : 1000000;
+                }
+                x8[i * xs + j]  = vx8;
+                y8[i * ys + j]  = vy8;
+                x10[i * xs + j] = vx10;
+                y10[i * ys + j] = vy10;
+                x16[i * xs + j] = vx10;
+                y16[i * ys + j] = vy10;
+                e[i * es + j]   = ev;
+            }
+        }
+        uint32_t vx_ref[9], vy_ref[9], vx_tst[9], vy_tst[9];
+        uint64_t s_ref = 0, s_tst = 0;
+        svt_aom_od_compute_var_and_dist_8x8_c(x16, xs, y16, ys, e, es, vx_ref, vy_ref, &s_ref);
+        svt_aom_od_compute_var_and_dist_8x8_sse4_1(x16, xs, y16, ys, e, es, vx_tst, vy_tst, &s_tst);
+        ASSERT_EQ(s_ref, s_tst) << "sse4_1 pat=" << pat;
+        for (int k = 0; k < 9; ++k) {
+            ASSERT_EQ(vx_ref[k], vx_tst[k]);
+            ASSERT_EQ(vy_ref[k], vy_tst[k]);
+        }
+        svt_aom_od_compute_var_and_dist_8x8_avx2(x16, xs, y16, ys, e, es, vx_tst, vy_tst, &s_tst);
+        ASSERT_EQ(s_ref, s_tst) << "avx2 pat=" << pat;
+        for (int k = 0; k < 9; ++k) {
+            ASSERT_EQ(vx_ref[k], vx_tst[k]);
+            ASSERT_EQ(vy_ref[k], vy_tst[k]);
+        }
+
+        svt_aom_od_compute_var_y_and_dist_8x8_u8_c(y8, ys, e, es, vy_ref, &s_ref);
+        svt_aom_od_compute_var_y_and_dist_8x8_u8_sse4_1(y8, ys, e, es, vy_tst, &s_tst);
+        ASSERT_EQ(s_ref, s_tst);
+        for (int k = 0; k < 9; ++k) ASSERT_EQ(vy_ref[k], vy_tst[k]);
+        svt_aom_od_compute_var_y_and_dist_8x8_u8_avx2(y8, ys, e, es, vy_tst, &s_tst);
+        ASSERT_EQ(s_ref, s_tst);
+        for (int k = 0; k < 9; ++k) ASSERT_EQ(vy_ref[k], vy_tst[k]);
+
+        svt_aom_od_compute_var_y_and_dist_8x8_u10_c(y10, ys, e, es, vy_ref, &s_ref);
+        svt_aom_od_compute_var_y_and_dist_8x8_u10_sse4_1(y10, ys, e, es, vy_tst, &s_tst);
+        ASSERT_EQ(s_ref, s_tst);
+        for (int k = 0; k < 9; ++k) ASSERT_EQ(vy_ref[k], vy_tst[k]);
+        svt_aom_od_compute_var_y_and_dist_8x8_u10_avx2(y10, ys, e, es, vy_tst, &s_tst);
+        ASSERT_EQ(s_ref, s_tst);
+        for (int k = 0; k < 9; ++k) ASSERT_EQ(vy_ref[k], vy_tst[k]);
+    }
+}
+
+TEST(DaalaAuxKernelsTest, StridedStdDistParityAndSpeed) {
+    setup_test_env();
+    SVTRandom rnd(0, 255);
+    const uint32_t dims[][2] = {{8, 8}, {16, 8}, {16, 16}, {32, 32}, {64, 64}};
+    for (const auto &dm : dims) {
+        const uint32_t w = dm[0], h = dm[1];
+        const uint32_t s_str = w + 19, r_str = w + 23;
+        uint8_t       *s8  = (uint8_t *)svt_aom_memalign(32, s_str * h);
+        uint8_t       *r8  = (uint8_t *)svt_aom_memalign(32, r_str * h);
+        uint16_t      *s10 = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * s_str * h);
+        uint16_t      *r10 = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * r_str * h);
+        uint16_t       sb[MAX_TX_SQUARE], rb[MAX_TX_SQUARE];
+        for (uint32_t i = 0; i < h; ++i) {
+            for (uint32_t j = 0; j < w; ++j) {
+                uint8_t sv = (uint8_t)rnd.random();
+                uint8_t rv = (uint8_t)rnd.random();
+                s8[i * s_str + j]  = sv;
+                r8[i * r_str + j]  = rv;
+                s10[i * s_str + j] = (uint16_t)((sv << 2) | (j & 3u));
+                r10[i * r_str + j] = (uint16_t)((rv << 2) | (i & 3u));
+                sb[i * w + j]      = sv;
+                rb[i * w + j]      = rv;
+            }
+        }
+        for (int q : {0, 43, 99, 128, 210, 255}) {
+            for (int act : {0, 1}) {
+                const double d_ref = svt_aom_od_compute_dist(sb, rb, (int)w, (int)h, q, act);
+                const double d_u8  = svt_aom_od_compute_dist_u8_strided(s8, s_str, r8, r_str, (int)w, (int)h, q, act);
+                const double d_u10 =
+                    svt_aom_od_compute_dist_u10_strided(s10, s_str, r10, r_str, (int)w, (int)h, q, act);
+                ASSERT_DOUBLE_EQ(d_u8, d_ref) << w << "x" << h << " q=" << q << " act=" << act;
+                ASSERT_DOUBLE_EQ(d_u10, d_ref) << w << "x" << h << " q=" << q << " act=" << act;
+            }
+        }
+        svt_aom_free(s8);
+        svt_aom_free(r8);
+        svt_aom_free(s10);
+        svt_aom_free(r10);
+    }
+
+    // Microbenchmark var_8x8_u8 and var_8x8_u10 (C vs SSE4.1 vs AVX2)
+    uint8_t  x8[16 * 8];
+    uint16_t x10[16 * 8];
+    for (int i = 0; i < 8; ++i) {
+        for (int j = 0; j < 8; ++j) {
+            uint8_t v        = (uint8_t)rnd.random();
+            x8[i * 16 + j]   = v;
+            x10[i * 16 + j]  = (uint16_t)(v << 2);
+        }
+    }
+    uint32_t out[9];
+    uint64_t s0, u0, s1, u1;
+    const int iters = 500000;
+    svt_av1_get_time(&s0, &u0);
+    for (int k = 0; k < iters; ++k) svt_aom_od_compute_var_8x8_u8_c(x8, 16, out);
+    svt_av1_get_time(&s1, &u1);
+    const double c8_ms = svt_av1_compute_overall_elapsed_time_ms(s0, u0, s1, u1);
+    svt_av1_get_time(&s0, &u0);
+    for (int k = 0; k < iters; ++k) svt_aom_od_compute_var_8x8_u8_sse4_1(x8, 16, out);
+    svt_av1_get_time(&s1, &u1);
+    const double sse8_ms = svt_av1_compute_overall_elapsed_time_ms(s0, u0, s1, u1);
+    svt_av1_get_time(&s0, &u0);
+    for (int k = 0; k < iters; ++k) svt_aom_od_compute_var_8x8_u8_avx2(x8, 16, out);
+    svt_av1_get_time(&s1, &u1);
+    const double avx8_ms = svt_av1_compute_overall_elapsed_time_ms(s0, u0, s1, u1);
+    printf("DaalaVar8x8U8: C = %6.2f ms, SSE4.1 = %6.2f ms (%.2fx), AVX2 = %6.2f ms (%.2fx)\n",
+           c8_ms, sse8_ms, sse8_ms > 0 ? c8_ms / sse8_ms : 0.0, avx8_ms, avx8_ms > 0 ? c8_ms / avx8_ms : 0.0);
+}
+
+#if EN_AVX512_SUPPORT
+TEST(DaalaAvx512Test, RuntimeParityIfSupported) {
+    if (!(svt_aom_get_cpu_flags() & EB_CPU_FLAGS_AVX512F)) {
+        GTEST_SKIP() << "Host CPU does not support AVX-512F";
+    }
+    SVTRandom      rnd10(0, 1023);
+    SVTRandom      rnde(-100000, 100000);
+    const uint32_t dims[][2] = {{1, 1}, {7, 4}, {8, 8}, {12, 8}, {16, 16}, {20, 12}, {32, 32}, {48, 16}, {64, 64}, {128, 32}};
+    for (const auto &dm : dims) {
+        const uint32_t w = dm[0], h = dm[1], xs = w + 11, ys = w + 15, ts = w + 7;
+        const int32_t  kGuard = 0x5A3C1E2D;
+        uint8_t       *x8     = (uint8_t *)svt_aom_memalign(64, (size_t)xs * h);
+        uint8_t       *y8     = (uint8_t *)svt_aom_memalign(64, (size_t)ys * h);
+        uint16_t      *x16    = (uint16_t *)svt_aom_memalign(64, sizeof(uint16_t) * xs * h);
+        uint16_t      *y16    = (uint16_t *)svt_aom_memalign(64, sizeof(uint16_t) * ys * h);
+        int32_t       *tr     = (int32_t *)svt_aom_memalign(64, sizeof(int32_t) * ts * (h + 1));
+        int32_t       *tt     = (int32_t *)svt_aom_memalign(64, sizeof(int32_t) * ts * (h + 1));
+        for (uint32_t i = 0; i < h; ++i) {
+            for (uint32_t j = 0; j < w; ++j) {
+                uint16_t xv     = (uint16_t)rnd10.random();
+                uint16_t yv     = (uint16_t)rnd10.random();
+                x16[i * xs + j] = xv;
+                y16[i * ys + j] = yv;
+                x8[i * xs + j]  = (uint8_t)(xv >> 2);
+                y8[i * ys + j]  = (uint8_t)(yv >> 2);
+            }
+        }
+        auto check_buf = [&](const char *name) {
+            for (uint32_t i = 0; i < h; ++i) {
+                for (uint32_t j = 0; j < w; ++j) ASSERT_EQ(tr[i * ts + j], tt[i * ts + j]) << name;
+                for (uint32_t j = w; j < ts; ++j) ASSERT_EQ(tt[i * ts + j], kGuard) << name;
+            }
+            for (uint32_t j = 0; j < ts; ++j) ASSERT_EQ(tt[h * ts + j], kGuard) << name;
+        };
+        std::fill(tr, tr + ts * (h + 1), kGuard);
+        std::fill(tt, tt + ts * (h + 1), kGuard);
+        svt_aom_od_compute_diff_and_filter_h_c(x16, xs, y16, ys, tr, ts, w, h);
+        svt_aom_od_compute_diff_and_filter_h_avx512(x16, xs, y16, ys, tt, ts, w, h);
+        check_buf("diff_h_avx512");
+
+        std::fill(tr, tr + ts * (h + 1), kGuard);
+        std::fill(tt, tt + ts * (h + 1), kGuard);
+        svt_aom_od_compute_diff_and_filter_h_u8_c(x8, xs, y8, ys, tr, ts, w, h);
+        svt_aom_od_compute_diff_and_filter_h_u8_avx512(x8, xs, y8, ys, tt, ts, w, h);
+        check_buf("diff_h_u8_avx512");
+
+        std::fill(tr, tr + ts * (h + 1), kGuard);
+        std::fill(tt, tt + ts * (h + 1), kGuard);
+        svt_aom_od_compute_diff_and_filter_h_u10_c(x16, xs, y16, ys, tr, ts, w, h);
+        svt_aom_od_compute_diff_and_filter_h_u10_avx512(x16, xs, y16, ys, tt, ts, w, h);
+        check_buf("diff_h_u10_avx512");
+
+        if (h >= 2) {
+            std::fill(tr, tr + ts * (h + 1), kGuard);
+            std::fill(tt, tt + ts * (h + 1), kGuard);
+            int32_t *src_t = (int32_t *)svt_aom_memalign(64, sizeof(int32_t) * xs * h);
+            for (uint32_t i = 0; i < h; ++i)
+                for (uint32_t j = 0; j < w; ++j) src_t[i * xs + j] = rnde.random();
+            svt_aom_od_filter_v_c(src_t, xs, tr, ts, w, h);
+            svt_aom_od_filter_v_avx512(src_t, xs, tt, ts, w, h);
+            check_buf("filter_v_avx512");
+            svt_aom_free(src_t);
+        }
+
+        svt_aom_free(x8);
+        svt_aom_free(y8);
+        svt_aom_free(x16);
+        svt_aom_free(y16);
+        svt_aom_free(tr);
+        svt_aom_free(tt);
+    }
+
+    uint8_t  x8[16 * 8], y8[16 * 8];
+    uint16_t x16[16 * 8], y16[16 * 8];
+    int32_t  e_lp[16 * 8];
+    for (int i = 0; i < 8; ++i) {
+        for (int j = 0; j < 8; ++j) {
+            uint16_t xv      = (uint16_t)rnd10.random();
+            uint16_t yv      = (uint16_t)rnd10.random();
+            x16[i * 16 + j]  = xv;
+            y16[i * 16 + j]  = yv;
+            x8[i * 16 + j]   = (uint8_t)(xv >> 2);
+            y8[i * 16 + j]   = (uint8_t)(yv >> 2);
+            e_lp[i * 16 + j] = rnde.random();
+        }
+    }
+    uint32_t vr0[9], vr1[9], vt0[9], vt1[9];
+    uint64_t sr = 0, st = 0;
+    svt_aom_od_compute_var_and_dist_8x8_c(x16, 16, y16, 16, e_lp, 16, vr0, vr1, &sr);
+    svt_aom_od_compute_var_and_dist_8x8_avx512(x16, 16, y16, 16, e_lp, 16, vt0, vt1, &st);
+    ASSERT_EQ(sr, st);
+    for (int k = 0; k < 9; ++k) {
+        ASSERT_EQ(vr0[k], vt0[k]);
+        ASSERT_EQ(vr1[k], vt1[k]);
+    }
+    svt_aom_od_compute_var_8x8_c(x16, 16, vr0);
+    svt_aom_od_compute_var_8x8_avx512(x16, 16, vt0);
+    for (int k = 0; k < 9; ++k) ASSERT_EQ(vr0[k], vt0[k]);
+    svt_aom_od_compute_var_8x8_u8_c(x8, 16, vr0);
+    svt_aom_od_compute_var_8x8_u8_avx512(x8, 16, vt0);
+    for (int k = 0; k < 9; ++k) ASSERT_EQ(vr0[k], vt0[k]);
+    svt_aom_od_compute_var_8x8_u10_c(x16, 16, vr0);
+    svt_aom_od_compute_var_8x8_u10_avx512(x16, 16, vt0);
+    for (int k = 0; k < 9; ++k) ASSERT_EQ(vr0[k], vt0[k]);
+    svt_aom_od_compute_var_y_and_dist_8x8_c(y16, 16, e_lp, 16, vr0, &sr);
+    svt_aom_od_compute_var_y_and_dist_8x8_avx512(y16, 16, e_lp, 16, vt0, &st);
+    ASSERT_EQ(sr, st);
+    for (int k = 0; k < 9; ++k) ASSERT_EQ(vr0[k], vt0[k]);
+    svt_aom_od_compute_var_y_and_dist_8x8_u8_c(y8, 16, e_lp, 16, vr0, &sr);
+    svt_aom_od_compute_var_y_and_dist_8x8_u8_avx512(y8, 16, e_lp, 16, vt0, &st);
+    ASSERT_EQ(sr, st);
+    for (int k = 0; k < 9; ++k) ASSERT_EQ(vr0[k], vt0[k]);
+    svt_aom_od_compute_var_y_and_dist_8x8_u10_c(y16, 16, e_lp, 16, vr0, &sr);
+    svt_aom_od_compute_var_y_and_dist_8x8_u10_avx512(y16, 16, e_lp, 16, vt0, &st);
+    ASSERT_EQ(sr, st);
+    for (int k = 0; k < 9; ++k) ASSERT_EQ(vr0[k], vt0[k]);
+}
+#endif
 #endif
 
 // These suites are only instantiated below on x86_64 (SSE4_1/AVX2). Tell
@@ -1097,6 +1368,8 @@ INSTANTIATE_TEST_SUITE_P(
 INSTANTIATE_TEST_SUITE_P(
     AVX2, DaalaDiffFilterHTest,
     ::testing::Values(
+        std::make_tuple(8, 8, svt_aom_od_compute_diff_and_filter_h_c,
+                        svt_aom_od_compute_diff_and_filter_h_avx2),
         std::make_tuple(16, 16, svt_aom_od_compute_diff_and_filter_h_c,
                         svt_aom_od_compute_diff_and_filter_h_avx2),
         std::make_tuple(7, 4, svt_aom_od_compute_diff_and_filter_h_c,

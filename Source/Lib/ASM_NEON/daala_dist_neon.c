@@ -10,7 +10,6 @@
 */
 
 #include <arm_neon.h>
-#include <string.h>
 #include "daala_dist.h"
 #include "common_dsp_rtcd.h"
 
@@ -195,37 +194,22 @@ void svt_aom_od_filter_v_neon(const int32_t* tmp, uint32_t tmp_stride, int32_t* 
     }
 }
 
-static inline uint32_t hsum_var_4x4_neon(uint16x8_t r01, uint16x8_t r23) {
-    uint32_t sum = (uint32_t)vaddvq_u16(r01) + (uint32_t)vaddvq_u16(r23);
-    uint32x4_t sq = vmlal_u16(vmull_u16(vget_low_u16(r01), vget_low_u16(r01)), vget_high_u16(r01), vget_high_u16(r01));
-    sq            = vmlal_u16(sq, vget_low_u16(r23), vget_low_u16(r23));
-    sq            = vmlal_u16(sq, vget_high_u16(r23), vget_high_u16(r23));
-    int s2        = (int)vaddvq_u32(sq);
-    int si        = (int)sum;
-    return (uint32_t)((s2 - (si * si >> 4)) >> 4);
+static inline uint32x4_t od_pair_sq_neon(uint16x8_t a) {
+    uint32x4_t lo = vmull_u16(vget_low_u16(a), vget_low_u16(a));
+    uint32x4_t hi = vmull_u16(vget_high_u16(a), vget_high_u16(a));
+    return vpaddq_u32(lo, hi);
 }
 
-static inline uint32_t od_var_4x4_u16_neon(const uint16_t* x, uint32_t stride) {
-    uint16x8_t r01 = vcombine_u16(vld1_u16(x + 0 * stride), vld1_u16(x + 1 * stride));
-    uint16x8_t r23 = vcombine_u16(vld1_u16(x + 2 * stride), vld1_u16(x + 3 * stride));
-    return hsum_var_4x4_neon(r01, r23);
-}
-
-static inline uint32_t od_var_4x4_u10_neon(const uint16_t* x, uint32_t stride) {
-    uint16x8_t r01 = vshrq_n_u16(vcombine_u16(vld1_u16(x + 0 * stride), vld1_u16(x + 1 * stride)), 2);
-    uint16x8_t r23 = vshrq_n_u16(vcombine_u16(vld1_u16(x + 2 * stride), vld1_u16(x + 3 * stride)), 2);
-    return hsum_var_4x4_neon(r01, r23);
-}
-
-static inline uint32_t od_var_4x4_u8_neon(const uint8_t* x, uint32_t stride) {
-    uint32_t row0, row1, row2, row3;
-    memcpy(&row0, x + 0 * stride, sizeof(row0));
-    memcpy(&row1, x + 1 * stride, sizeof(row1));
-    memcpy(&row2, x + 2 * stride, sizeof(row2));
-    memcpy(&row3, x + 3 * stride, sizeof(row3));
-    uint8x8_t r01b = vreinterpret_u8_u32(vset_lane_u32(row1, vdup_n_u32(row0), 1));
-    uint8x8_t r23b = vreinterpret_u8_u32(vset_lane_u32(row3, vdup_n_u32(row2), 1));
-    return hsum_var_4x4_neon(vmovl_u8(r01b), vmovl_u8(r23b));
+static inline void od_store_var_row_neon(uint32x4_t sp, uint32x4_t qp, uint32x4_t sc, uint32x4_t qc, uint32_t* dst) {
+    uint32x4_t sv  = vaddq_u32(sp, sc);
+    uint32x4_t qv  = vaddq_u32(qp, qc);
+    sv             = vaddq_u32(sv, vextq_u32(sv, sv, 1));
+    qv             = vaddq_u32(qv, vextq_u32(qv, qv, 1));
+    uint32x4_t sq  = vshrq_n_u32(vmulq_u32(sv, sv), 4);
+    uint32x4_t var = vshrq_n_u32(vsubq_u32(qv, sq), 4);
+    dst[0]         = vgetq_lane_u32(var, 0);
+    dst[1]         = vgetq_lane_u32(var, 1);
+    dst[2]         = vgetq_lane_u32(var, 2);
 }
 
 static inline uint64_t od_sum_sq_8x8_neon(const int32_t* e_lp, uint32_t e_lp_stride) {
@@ -242,29 +226,53 @@ static inline uint64_t od_sum_sq_8x8_neon(const int32_t* e_lp, uint32_t e_lp_str
 }
 
 void svt_aom_od_compute_var_8x8_neon(const uint16_t* x, uint32_t x_stride, uint32_t* varx) {
-    int idx = 0;
+    uint16x8_t a  = vld1q_u16(x);
+    uint16x8_t b  = vld1q_u16(x + x_stride);
+    uint32x4_t sp = vaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+    uint32x4_t qp = vaddq_u32(od_pair_sq_neon(a), od_pair_sq_neon(b));
     for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-            varx[idx++] = od_var_4x4_u16_neon(x + 2 * i * x_stride + 2 * j, x_stride);
-        }
+        x += 2 * x_stride;
+        a             = vld1q_u16(x);
+        b             = vld1q_u16(x + x_stride);
+        uint32x4_t sc = vaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+        uint32x4_t qc = vaddq_u32(od_pair_sq_neon(a), od_pair_sq_neon(b));
+        od_store_var_row_neon(sp, qp, sc, qc, varx + 3 * i);
+        sp = sc;
+        qp = qc;
     }
 }
 
 void svt_aom_od_compute_var_8x8_u8_neon(const uint8_t* x, uint32_t x_stride, uint32_t* varx) {
-    int idx = 0;
+    uint16x8_t a  = vmovl_u8(vld1_u8(x));
+    uint16x8_t b  = vmovl_u8(vld1_u8(x + x_stride));
+    uint32x4_t sp = vaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+    uint32x4_t qp = vaddq_u32(od_pair_sq_neon(a), od_pair_sq_neon(b));
     for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-            varx[idx++] = od_var_4x4_u8_neon(x + 2 * i * x_stride + 2 * j, x_stride);
-        }
+        x += 2 * x_stride;
+        a             = vmovl_u8(vld1_u8(x));
+        b             = vmovl_u8(vld1_u8(x + x_stride));
+        uint32x4_t sc = vaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+        uint32x4_t qc = vaddq_u32(od_pair_sq_neon(a), od_pair_sq_neon(b));
+        od_store_var_row_neon(sp, qp, sc, qc, varx + 3 * i);
+        sp = sc;
+        qp = qc;
     }
 }
 
 void svt_aom_od_compute_var_8x8_u10_neon(const uint16_t* x, uint32_t x_stride, uint32_t* varx) {
-    int idx = 0;
+    uint16x8_t a  = vshrq_n_u16(vld1q_u16(x), 2);
+    uint16x8_t b  = vshrq_n_u16(vld1q_u16(x + x_stride), 2);
+    uint32x4_t sp = vaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+    uint32x4_t qp = vaddq_u32(od_pair_sq_neon(a), od_pair_sq_neon(b));
     for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-            varx[idx++] = od_var_4x4_u10_neon(x + 2 * i * x_stride + 2 * j, x_stride);
-        }
+        x += 2 * x_stride;
+        a             = vshrq_n_u16(vld1q_u16(x), 2);
+        b             = vshrq_n_u16(vld1q_u16(x + x_stride), 2);
+        uint32x4_t sc = vaddq_u32(vpaddlq_u16(a), vpaddlq_u16(b));
+        uint32x4_t qc = vaddq_u32(od_pair_sq_neon(a), od_pair_sq_neon(b));
+        od_store_var_row_neon(sp, qp, sc, qc, varx + 3 * i);
+        sp = sc;
+        qp = qc;
     }
 }
 
@@ -289,13 +297,7 @@ void svt_aom_od_compute_var_y_and_dist_8x8_u10_neon(const uint16_t* y, uint32_t 
 void svt_aom_od_compute_var_and_dist_8x8_neon(const uint16_t* x, uint32_t x_stride, const uint16_t* y,
                                               uint32_t y_stride, const int32_t* e_lp, uint32_t e_lp_stride,
                                               uint32_t* varx, uint32_t* vary, uint64_t* sum_e_lp_sq) {
-    int idx = 0;
-    for (int i = 0; i < 3; i++) {
-        for (int j = 0; j < 3; j++) {
-            varx[idx] = od_var_4x4_u16_neon(x + 2 * i * x_stride + 2 * j, x_stride);
-            vary[idx] = od_var_4x4_u16_neon(y + 2 * i * y_stride + 2 * j, y_stride);
-            idx++;
-        }
-    }
+    svt_aom_od_compute_var_8x8_neon(x, x_stride, varx);
+    svt_aom_od_compute_var_8x8_neon(y, y_stride, vary);
     *sum_e_lp_sq = od_sum_sq_8x8_neon(e_lp, e_lp_stride);
 }

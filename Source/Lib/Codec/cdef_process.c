@@ -337,46 +337,42 @@ static uint64_t compute_cdef_dist_daala(const EbByte dst, int32_t doffset, int32
                                         const CdefList* dlist, int32_t cdef_count, int32_t qindex, int32_t coeff_shift,
                                         bool is_16bit) {
     double total_dist = 0;
+    if (!is_16bit) {
+        const uint8_t* ref8 = dst + doffset;
+        for (int bi = 0; bi < cdef_count; bi++) {
+            const int by = dlist[bi].by;
+            const int bx = dlist[bi].bx;
+            total_dist += svt_aom_od_compute_dist_u8_strided(
+                ref8 + (by << 3) * dstride + (bx << 3), (uint32_t)dstride, src + (bi << 6), 8, 8, 8, qindex, 1);
+        }
+        return (uint64_t)total_dist;
+    }
+    if (coeff_shift == 2) {
+        const uint16_t* ref16 = ((const uint16_t*)dst) + doffset;
+        const uint16_t* src16 = (const uint16_t*)src;
+        for (int bi = 0; bi < cdef_count; bi++) {
+            const int by = dlist[bi].by;
+            const int bx = dlist[bi].bx;
+            total_dist += svt_aom_od_compute_dist_u10_strided(
+                ref16 + (by << 3) * dstride + (bx << 3), (uint32_t)dstride, src16 + (bi << 6), 8, 8, 8, qindex, 1);
+        }
+        return (uint64_t)total_dist;
+    }
+
     DECLARE_ALIGNED(16, uint16_t, ref_blk[8 * 8]);
     DECLARE_ALIGNED(16, uint16_t, filt_blk[8 * 8]);
+    const uint16_t* ref16 = ((const uint16_t*)dst) + doffset;
+    const uint16_t* src16 = (const uint16_t*)src;
 
     for (int bi = 0; bi < cdef_count; bi++) {
         int by = dlist[bi].by;
         int bx = dlist[bi].bx;
-
-        // Copy 8x8 block from the reference (source) frame into contiguous buffer
-        if (is_16bit) {
-            const uint16_t* ref16 = ((const uint16_t*)dst) + doffset;
-            for (int i = 0; i < 8; i++) {
-                for (int j = 0; j < 8; j++) {
-                    ref_blk[i * 8 + j] = ref16[(by << 3) * dstride + (bx << 3) + i * dstride + j] >> coeff_shift;
-                }
-            }
-        } else {
-            const uint8_t* ref8 = dst + doffset;
-            for (int i = 0; i < 8; i++) {
-                for (int j = 0; j < 8; j++) {
-                    ref_blk[i * 8 + j] = (uint16_t)ref8[(by << 3) * dstride + (bx << 3) + i * dstride + j];
-                }
+        for (int i = 0; i < 8; i++) {
+            for (int j = 0; j < 8; j++) {
+                ref_blk[i * 8 + j]  = ref16[(by << 3) * dstride + (bx << 3) + i * dstride + j] >> coeff_shift;
+                filt_blk[i * 8 + j] = src16[(bi << 6) + i * 8 + j] >> coeff_shift;
             }
         }
-
-        // Copy 8x8 block from the filtered output (contiguous layout, each block is 64 samples)
-        if (is_16bit) {
-            const uint16_t* src16 = (const uint16_t*)src;
-            for (int i = 0; i < 8; i++) {
-                for (int j = 0; j < 8; j++) {
-                    filt_blk[i * 8 + j] = src16[(bi << 6) + i * 8 + j] >> coeff_shift;
-                }
-            }
-        } else {
-            for (int i = 0; i < 8; i++) {
-                for (int j = 0; j < 8; j++) {
-                    filt_blk[i * 8 + j] = (uint16_t)src[(bi << 6) + i * 8 + j];
-                }
-            }
-        }
-
         total_dist += svt_aom_od_compute_dist(ref_blk, filt_blk, 8, 8, qindex, 1);
     }
 
