@@ -364,7 +364,16 @@ static int32_t reference_insertion_wmed(const int32_t* vals, const double* wts,
     return last;
 }
 
+static void ensure_arch_test_rtcd() {
+#if defined(ARCH_X86_64) || defined(ARCH_AARCH64)
+    svt_aom_setup_common_rtcd_internal(svt_aom_get_cpu_flags_to_use());
+#else
+    svt_aom_setup_common_rtcd_internal(0);
+#endif
+}
+
 TEST(McDenoiseArch, TbilateralBitmaskAndGeneralMedianParityAndParallel) {
+    ensure_arch_test_rtcd();
     // 1. Direct oracle test of O(N) mcd_tbil_wmed_bitmask vs stable
     // insertion-sort oracle across 8/10/12-bit + ties
     uint32_t seed = 0xCAFEBEEFu;
@@ -511,6 +520,7 @@ TEST(McDenoiseArch, TbilateralBitmaskAndGeneralMedianParityAndParallel) {
 }
 
 TEST(McDenoiseArch, DfttestRowBandNon16AndFullRangeLutParity) {
+    ensure_arch_test_rtcd();
     McdPool* pool = nullptr;
     McdBufPool* bp = nullptr;
     ASSERT_EQ(svt_mcd_pool_create(4u, &pool), MCD_SUCCESS);
@@ -696,6 +706,7 @@ TEST(McDenoiseArch, DfttestRowBandNon16AndFullRangeLutParity) {
 }
 
 TEST(McDenoiseArch, DegrainParallelStripesZeroRefAndCompactionParity) {
+    ensure_arch_test_rtcd();
     McdPool* pool = nullptr;
     McdBufPool* bp = nullptr;
     McdDegrainScratch* dsc = nullptr;
@@ -913,6 +924,7 @@ TEST(McDenoiseArch, DegrainParallelStripesZeroRefAndCompactionParity) {
 }
 
 TEST(McDenoiseArch, MaskMergePoolParallelMatchesSerialBitExact) {
+    ensure_arch_test_rtcd();
     McdPool* pool = nullptr;
     McdBufPool* bp = nullptr;
     ASSERT_EQ(svt_mcd_pool_create(4u, &pool), MCD_SUCCESS);

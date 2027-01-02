@@ -276,30 +276,6 @@ static void mcd_dft_flush_row_sse2(const McdPlane* src, McdPlane* dst, const flo
     }
 }
 
-void svt_mcd_simd_dfttest_band_sse2(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw,
-                                    uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start,
-                                    uint32_t y_end, float* acc, float* fft_buf) {
-    if (ctx->sbsize != MCD_DFT_N) {
-        svt_mcd_simd_dfttest_band_c(ctx, pad, pdw, pw, ph, off_x, off_y, w, y_start, y_end, acc, fft_buf);
-        return;
-    }
-    const int32_t  st     = ctx->step;
-    const int32_t  min_by = (int32_t)y_start + off_y - (MCD_DFT_N - 1);
-    const uint32_t by_lo  = (min_by <= 0) ? 0u : (uint32_t)(((min_by + st - 1) / st) * st);
-    const int32_t  max_by = (int32_t)y_end + off_y;
-    for (uint32_t by = by_lo; (int32_t)by < max_by && by + MCD_DFT_N <= ph; by += (uint32_t)st) {
-        for (uint32_t bx = 0; bx + MCD_DFT_N <= pw;) {
-            uint32_t active = 0;
-            while (active < MCD_SSE2_DFT_LANES && bx + (uint32_t)st * active + MCD_DFT_N <= pw) {
-                ++active;
-            }
-            mcd_dfttest_group_r2c_sse2(
-                ctx, pad, pdw, (int32_t)bx, (int32_t)by, false, off_x, off_y, active, w, y_start, y_end, acc, w, false);
-            bx += (uint32_t)st * active;
-        }
-    }
-}
-
 int svt_mcd_simd_dfttest_stream_band_sse2(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                           uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut,
                                           struct McdDftScratch* sc) {
@@ -335,6 +311,8 @@ int svt_mcd_simd_dfttest_stream_band_sse2(const struct McdDftCtx* ctx, const Mcd
         if (!sc) {
             return MCD_ERR_NOMEM;
         }
+    } else if (sc->xmap_cap < pdw || sc->pad_cap < pad_floats || sc->acc_cap < acc_floats) {
+        return MCD_ERR_PARAM;
     }
 
     int32_t* xmap     = sc->xmap;

@@ -2,6 +2,7 @@
  * Copyright (c) 2026, Uranite
  * GPL-3.0-or-later
  */
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -414,6 +415,227 @@ TEST(McDenoiseDfttestTest,
     }
 
     svt_mcd_dfttest_ctx_destroy(&ctx);
+}
+
+TEST(McDenoiseDfttestTest,
+     StreamBandMatchesScalarBitExactAcrossTiersParamsAndBands) {
+    ScopedRtcdRestore rtcd_restore;
+    struct Tier {
+        EbCpuFlags flags;
+        const char* name;
+    };
+#if defined(ARCH_X86_64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_SSE2, "SSE2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_SSE4_1, "SSE4_1"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2, "AVX2"},
+        {EB_CPU_FLAGS_SSE2 | EB_CPU_FLAGS_AVX2 | EB_CPU_FLAGS_AVX512F,
+         "AVX512"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#else
+    const Tier tiers[] = {{0, "C"}};
+    const EbCpuFlags hw_flags = 0;
+#endif
+
+    struct Dim {
+        uint32_t w, h;
+    };
+    const Dim dims[] = {
+        {1u, 1u}, {2u, 3u}, {17u, 15u}, {32u, 32u}, {48u, 36u}, {53u, 37u}};
+
+    struct Param {
+        int32_t sbsize, sosize, ftype, swin;
+        float f0beta, sigma;
+        bool zmean, use_sloc, fuse_merge;
+    };
+    const Param params[] = {
+        {16, 12, 0, 0, 1.0f, 8.0f, true, false, false},   // step=4 wiener
+        {16, 8, 0, 0, 1.0f, 0.0f, true, true, false},     // step=8 sloc
+        {16, 0, 0, 7, 1.0f, 8.0f, true, false, false},    // step=16 no overlap
+        {16, 8, 0, 4, 0.5f, 8.0f, true, false, true},     // f0beta=0.5 + merge
+        {16, 12, 0, 0, 1.5f, 8.0f, false, false, false},  // f0beta=1.5 no zmean
+        {16, 8, 1, 0, 1.0f, 10.0f, true, false, false},   // hard thresh
+        {16, 8, 2, 7, 1.0f, 0.5f, false, false, false},   // const mult
+        {16, 12, 3, 3, 1.0f, 8.0f, true, false, false},   // psd switch
+        {16, 8, 4, 2, 1.0f, 8.0f, true, false, false},    // smooth psd
+        {12, 6, 0, 4, 1.0f, 8.0f, true, false, false},    // non-16 sbsize=12
+        {8, 4, 0, 0, 1.0f, 8.0f, true, false, true},      // non-16 sbsize=8 + merge
+    };
+
+    const uint32_t depths[] = {8u, 10u, 12u};
+    uint32_t seed = 0x9E3779B9u;
+
+    for (uint32_t bd : depths) {
+        const uint32_t pmax = (1u << bd) - 1u;
+        const bool hbd = (bd > 8u);
+        uint16_t mask_lut[4097];
+        for (uint32_t i = 0; i < 4096u; ++i) {
+            mask_lut[i] = static_cast<uint16_t>((i <= pmax) ? (i / 3u) : 0u);
+        }
+        mask_lut[4096] = 0u;  // guard element for 16-bit gather reads
+
+        for (const Dim& d : dims) {
+            const uint32_t w = d.w, h = d.h;
+            const uint32_t sstride = w + 7u;
+            const uint32_t dstride = w + 5u;
+            std::vector<uint8_t> s8, r8, b8, t8;
+            std::vector<uint16_t> s16, r16, b16, t16;
+            if (!hbd) {
+                s8.resize(static_cast<size_t>(sstride) * h, 0x33u);
+                r8.resize(static_cast<size_t>(dstride) * h, 0xA5u);
+                b8.resize(static_cast<size_t>(dstride) * h, 0xA5u);
+                t8.resize(static_cast<size_t>(dstride) * h, 0xA5u);
+                for (uint32_t y = 0; y < h; ++y)
+                    for (uint32_t x = 0; x < w; ++x)
+                        s8[static_cast<size_t>(y) * sstride + x] =
+                            static_cast<uint8_t>(lcg(&seed) & pmax);
+            } else {
+                s16.resize(static_cast<size_t>(sstride) * h, 0x155u);
+                r16.resize(static_cast<size_t>(dstride) * h, 0x3A5u);
+                b16.resize(static_cast<size_t>(dstride) * h, 0x3A5u);
+                t16.resize(static_cast<size_t>(dstride) * h, 0x3A5u);
+                for (uint32_t y = 0; y < h; ++y)
+                    for (uint32_t x = 0; x < w; ++x)
+                        s16[static_cast<size_t>(y) * sstride + x] =
+                            static_cast<uint16_t>(lcg(&seed) & pmax);
+            }
+
+            McdPlane ps{w, h, sstride, hbd,
+                        hbd ? static_cast<void*>(s16.data())
+                            : static_cast<void*>(s8.data())};
+            McdPlane pr{w, h, dstride, hbd,
+                        hbd ? static_cast<void*>(r16.data())
+                            : static_cast<void*>(r8.data())};
+            McdPlane pb{w, h, dstride, hbd,
+                        hbd ? static_cast<void*>(b16.data())
+                            : static_cast<void*>(b8.data())};
+            McdPlane pt{w, h, dstride, hbd,
+                        hbd ? static_cast<void*>(t16.data())
+                            : static_cast<void*>(t8.data())};
+
+            for (const Param& p : params) {
+                McdDftCfg cfg = default_dft_cfg();
+                cfg.sbsize = p.sbsize;
+                cfg.sosize = p.sosize;
+                cfg.ftype = p.ftype;
+                cfg.swin = p.swin;
+                cfg.f0beta = p.f0beta;
+                cfg.sigma = p.sigma;
+                cfg.zmean = p.zmean;
+                if (p.use_sloc) {
+                    cfg.sloc_count = 3;
+                    cfg.sloc_freq[0] = 0.0f;
+                    cfg.sloc_val[0] = 4.0f;
+                    cfg.sloc_freq[1] = 0.2f;
+                    cfg.sloc_val[1] = 9.0f;
+                    cfg.sloc_freq[2] = 1.0f;
+                    cfg.sloc_val[2] = 15.0f;
+                }
+                const uint16_t* lut = p.fuse_merge ? mask_lut : nullptr;
+
+                McdDftCtx* ctx = nullptr;
+                ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx),
+                          MCD_SUCCESS);
+
+                // Scalar full-frame reference
+                if (!hbd) {
+                    std::fill(r8.begin(), r8.end(), 0xA5u);
+                    std::fill(b8.begin(), b8.end(), 0xA5u);
+                } else {
+                    std::fill(r16.begin(), r16.end(), 0x3A5u);
+                    std::fill(b16.begin(), b16.end(), 0x3A5u);
+                }
+                svt_aom_setup_common_rtcd_internal(0);
+                ASSERT_EQ(svt_mcd_simd_dfttest_stream_band_c(
+                              ctx, &ps, &pr, bd, 0u, h, lut, nullptr),
+                          MCD_SUCCESS);
+
+                // Scalar split-band parity against full-frame
+                if (h >= 3u) {
+                    const uint32_t y1 = h / 3u;
+                    const uint32_t y2 = (2u * h) / 3u;
+                    ASSERT_EQ(svt_mcd_simd_dfttest_stream_band_c(
+                                  ctx, &ps, &pb, bd, 0u, y1, lut, nullptr),
+                              MCD_SUCCESS);
+                    ASSERT_EQ(svt_mcd_simd_dfttest_stream_band_c(
+                                  ctx, &ps, &pb, bd, y1, y2, lut, nullptr),
+                              MCD_SUCCESS);
+                    ASSERT_EQ(svt_mcd_simd_dfttest_stream_band_c(
+                                  ctx, &ps, &pb, bd, y2, h, lut, nullptr),
+                              MCD_SUCCESS);
+                    if (!hbd) {
+                        EXPECT_EQ(r8, b8) << "scalar split bd=" << bd
+                                          << " " << w << "x" << h
+                                          << " sb=" << p.sbsize
+                                          << " so=" << p.sosize;
+                    } else {
+                        EXPECT_EQ(r16, b16) << "scalar split bd=" << bd
+                                            << " " << w << "x" << h
+                                            << " sb=" << p.sbsize
+                                            << " so=" << p.sosize;
+                    }
+                }
+
+                // SIMD tier full + split-band parity against scalar
+                for (const Tier& t : tiers) {
+                    if ((hw_flags & t.flags) != t.flags) {
+                        continue;
+                    }
+                    SCOPED_TRACE(t.name);
+                    if (!hbd) {
+                        std::fill(t8.begin(), t8.end(), 0xA5u);
+                    } else {
+                        std::fill(t16.begin(), t16.end(), 0x3A5u);
+                    }
+                    svt_aom_setup_common_rtcd_internal(t.flags);
+                    ASSERT_EQ(svt_mcd_simd_dfttest_stream_band(
+                                  ctx, &ps, &pt, bd, 0u, h, lut, nullptr),
+                              MCD_SUCCESS);
+                    if (!hbd) {
+                        EXPECT_EQ(r8, t8) << "bd=" << bd << " " << w << "x"
+                                          << h << " sb=" << p.sbsize
+                                          << " so=" << p.sosize
+                                          << " ft=" << p.ftype
+                                          << " merge=" << p.fuse_merge;
+                    } else {
+                        EXPECT_EQ(r16, t16) << "bd=" << bd << " " << w << "x"
+                                            << h << " sb=" << p.sbsize
+                                            << " so=" << p.sosize
+                                            << " ft=" << p.ftype
+                                            << " merge=" << p.fuse_merge;
+                    }
+                    if (h >= 3u) {
+                        const uint32_t y1 = h / 2u;
+                        if (!hbd) {
+                            std::fill(t8.begin(), t8.end(), 0xA5u);
+                        } else {
+                            std::fill(t16.begin(), t16.end(), 0x3A5u);
+                        }
+                        ASSERT_EQ(svt_mcd_simd_dfttest_stream_band(
+                                      ctx, &ps, &pt, bd, 0u, y1, lut, nullptr),
+                                  MCD_SUCCESS);
+                        ASSERT_EQ(svt_mcd_simd_dfttest_stream_band(
+                                      ctx, &ps, &pt, bd, y1, h, lut, nullptr),
+                                  MCD_SUCCESS);
+                        if (!hbd) {
+                            EXPECT_EQ(r8, t8) << "split bd=" << bd << " " << w
+                                              << "x" << h
+                                              << " sb=" << p.sbsize
+                                              << " so=" << p.sosize;
+                        } else {
+                            EXPECT_EQ(r16, t16) << "split bd=" << bd << " "
+                                                << w << "x" << h
+                                                << " sb=" << p.sbsize
+                                                << " so=" << p.sosize;
+                        }
+                    }
+                }
+
+                svt_mcd_dfttest_ctx_destroy(&ctx);
+            }
+        }
+    }
 }
 
 }  // namespace

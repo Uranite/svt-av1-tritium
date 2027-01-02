@@ -368,34 +368,6 @@ static void mcd_dfttest_group_sve(const struct McdDftCtx* ctx, const float* pad,
     }
 }
 
-void svt_mcd_simd_dfttest_band_sve(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw,
-                                   uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start,
-                                   uint32_t y_end, float* acc, float* fft_buf) {
-    if (ctx->sbsize != MCD_DFT_N) {
-        svt_mcd_simd_dfttest_band_c(ctx, pad, pdw, pw, ph, off_x, off_y, w, y_start, y_end, acc, fft_buf);
-        return;
-    }
-    const uint32_t lanes  = mcd_sve_dft_lanes();
-    const int32_t  st     = ctx->step;
-    const int32_t  min_by = (int32_t)y_start + off_y - (MCD_DFT_N - 1);
-    const uint32_t by_lo  = (min_by <= 0) ? 0u : (uint32_t)(((min_by + st - 1) / st) * st);
-    const int32_t  max_by = (int32_t)y_end + off_y;
-    float*         re     = fft_buf;
-    float*         im     = fft_buf + (size_t)MCD_DFT_N2 * lanes;
-
-    for (uint32_t by = by_lo; (int32_t)by < max_by && by + MCD_DFT_N <= ph; by += (uint32_t)st) {
-        for (uint32_t bx = 0; bx + MCD_DFT_N <= pw;) {
-            uint32_t active = 0;
-            while (active < lanes && bx + (uint32_t)st * active + MCD_DFT_N <= pw) {
-                active++;
-            }
-            mcd_dfttest_group_sve(
-                ctx, pad, pdw, (int32_t)bx, (int32_t)by, off_x, off_y, active, lanes, w, y_start, y_end, acc, re, im);
-            bx += (uint32_t)st * active;
-        }
-    }
-}
-
 int svt_mcd_simd_dfttest_plane_with_ctx_sve(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                             uint32_t bitdepth) {
     if (!ctx || !src || !dst || !src->data || (bitdepth != 8 && bitdepth != 10 && bitdepth != 12) ||

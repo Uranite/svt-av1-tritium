@@ -114,8 +114,6 @@ int svt_mcd_simd_mask_merge_c(const McdPlane* src_planes, const McdPlane* filt_p
 RTCD_EXTERN int(*svt_mcd_simd_mask_merge)(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range, uint32_t chroma_loc);
 int svt_mcd_simd_dfttest_plane_with_ctx_c(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth);
-void svt_mcd_simd_dfttest_band_c(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf);
-RTCD_EXTERN void(*svt_mcd_simd_dfttest_band)(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf);
 int svt_mcd_simd_dfttest_stream_band_c(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_stream_band)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
 void svt_mcd_simd_cas_row_u8_c(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
@@ -2065,7 +2063,6 @@ void svt_av1_inv_txfm2d_add_64x32_neon(const int32_t *input, uint16_t *output_r,
     void svt_mcd_simd_to_pixels_u16_##tier(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax, int32_t lim); \
     int svt_mcd_simd_mask_merge_##tier(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range, uint32_t chroma_loc); \
     int svt_mcd_simd_dfttest_plane_with_ctx_##tier(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth); \
-    void svt_mcd_simd_dfttest_band_##tier(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf); \
     void svt_mcd_simd_cas_row_u8_##tier(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak); \
     void svt_mcd_simd_cas_row_u16_##tier(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak); \
     void svt_mcd_simd_tbil_mean_row_u8_##tier(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center, bool d2); \
@@ -3540,7 +3537,6 @@ void svt_aom_highbd_hadamard_8x8_sse4_1(const int16_t *src_diff, ptrdiff_t src_s
     void svt_mcd_simd_to_pixels_u16_##tier(uint16_t* dst, const uint32_t* acc, const uint16_t* src, uint32_t w, uint32_t pmax, int32_t lim); \
     int svt_mcd_simd_mask_merge_##tier(const McdPlane* src_planes, const McdPlane* filt_planes, McdPlane* out_planes, uint32_t n_planes, uint32_t x_ss, uint32_t y_ss, uint32_t bitdepth, bool full_range, uint32_t chroma_loc); \
     int svt_mcd_simd_dfttest_plane_with_ctx_##tier(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth); \
-    void svt_mcd_simd_dfttest_band_##tier(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf); \
     void svt_mcd_simd_cas_row_u8_##tier(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak); \
     void svt_mcd_simd_cas_row_u16_##tier(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak); \
     void svt_mcd_simd_tbil_mean_row_u8_##tier(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w, const double* diff_w_center, bool d2); \
