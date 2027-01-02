@@ -227,6 +227,10 @@ endif()
 
 add_dependencies(SvtAv1UnitTests SvtAv1Enc)
 
+if(WIN32)
+  target_compile_definitions(SvtAv1UnitTests PRIVATE NOMINMAX)
+endif()
+
 install(TARGETS SvtAv1UnitTests RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 add_test(NAME SvtAv1UnitTests COMMAND SvtAv1UnitTests)
