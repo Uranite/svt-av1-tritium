@@ -49,6 +49,7 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags);
 
 #if CONFIG_ENABLE_GPL_MVUTENSILS
 struct McdDftCtx;
+struct McdDftScratch;
 
 uint64_t svt_mcd_simd_sad_u8u8_c(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 RTCD_EXTERN uint64_t(*svt_mcd_simd_sad_u8u8)(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
@@ -115,6 +116,8 @@ int svt_mcd_simd_dfttest_plane_with_ctx_c(const struct McdDftCtx* ctx, const Mcd
 RTCD_EXTERN int(*svt_mcd_simd_dfttest_plane_with_ctx)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth);
 void svt_mcd_simd_dfttest_band_c(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf);
 RTCD_EXTERN void(*svt_mcd_simd_dfttest_band)(const struct McdDftCtx* ctx, const float* pad, uint32_t pdw, uint32_t pw, uint32_t ph, int32_t off_x, int32_t off_y, uint32_t w, uint32_t y_start, uint32_t y_end, float* acc, float* fft_buf);
+int svt_mcd_simd_dfttest_stream_band_c(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
+RTCD_EXTERN int(*svt_mcd_simd_dfttest_stream_band)(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
 void svt_mcd_simd_cas_row_u8_c(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 RTCD_EXTERN void(*svt_mcd_simd_cas_row_u8)(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
 void svt_mcd_simd_cas_row_u16_c(const uint16_t* above, const uint16_t* cur, const uint16_t* below, uint16_t* dst, uint32_t width, float sharp_weight, int32_t limit, int32_t peak);
@@ -3551,6 +3554,10 @@ SVT_MCD_DECL_FULL_TIER(sse2)
 SVT_MCD_DECL_FULL_TIER(sse4_1)
 SVT_MCD_DECL_FULL_TIER(avx2)
 SVT_MCD_DECL_FULL_TIER(avx512)
+int svt_mcd_simd_dfttest_stream_band_sse2(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
+int svt_mcd_simd_dfttest_stream_band_sse4_1(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
+int svt_mcd_simd_dfttest_stream_band_avx2(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
+int svt_mcd_simd_dfttest_stream_band_avx512(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
 uint64_t svt_mcd_simd_satd_u8u8_ssse3(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 uint64_t svt_mcd_simd_satd_u16u16_ssse3(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 uint64_t svt_mcd_simd_satd_u10u10_sse2(const uint16_t* a, int32_t sa, const uint16_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);

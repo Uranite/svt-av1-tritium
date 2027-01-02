@@ -163,6 +163,7 @@ typedef struct SvtMcdState {
     uint32_t           degrain_pool_n;
     McdBufs*           free_bufs;
     uint32_t           free_bufs_n;
+    uint32_t           bg_live; // outstanding eager bg jobs, guarded by state_mu
     // MCD_STATS=1 atomic telemetry (zero overhead when disabled)
     bool             stats_enabled;
     _Atomic uint64_t stat_frames;
@@ -1583,6 +1584,7 @@ static void mcd_bg_build_fn(void* ctx) {
 
     mcd_lock(s);
     b->build_queued = false;
+    --s->bg_live;
     mcd_bufs_unref(s, b);
     mcd_unlock(s);
 }
@@ -1593,16 +1595,19 @@ static void mcd_bg_cancel_fn(void* ctx) {
     McdBufs*       b   = job->b;
     mcd_lock(s);
     b->build_queued = false;
+    --s->bg_live;
     mcd_bufs_unref(s, b);
     mcd_unlock(s);
 }
 
 // state_mu held; submits an eager background build job onto s->pool when not in budget-managed mode
 static void mcd_build_post(SvtMcdState* s, McdBufs* b) {
-    if (!s->pool || svt_mcd_pool_num_threads(s->pool) == 0u) {
+    const uint32_t n_thr = s->pool ? svt_mcd_pool_num_threads(s->pool) : 0u;
+    if (n_thr == 0u || b->build_queued || s->closing || s->budget_mode) {
         return;
     }
-    if (b->build_queued || s->closing || s->budget_mode) {
+    // Cap queued speculative builds so retired frames cannot pile up behind busy foreground work.
+    if (s->bg_live >= n_thr) {
         return;
     }
     b->build_queued = true;
@@ -1610,6 +1615,8 @@ static void mcd_build_post(SvtMcdState* s, McdBufs* b) {
     if (!svt_mcd_pool_submit_bg(s->pool, mcd_bg_build_fn, &b->bg_job)) {
         b->build_queued = false;
         mcd_bufs_unref(s, b);
+    } else {
+        ++s->bg_live;
     }
 }
 
