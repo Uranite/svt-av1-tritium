@@ -57,7 +57,9 @@
 #include "definitions.h"
 #include "metadata_handle.h"
 #include "grainSynthesis.h"
+#if CONFIG_ENABLE_GPL_MVUTENSILS
 #include "mc_denoise_chain.h"
+#endif
 #include "mc_denoise_glue.h"
 #include "noise_generation.h"
 #include "photon_noise.h"
