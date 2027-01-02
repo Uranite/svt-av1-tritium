@@ -9338,8 +9338,8 @@ static void md_encode_block_internal(PictureControlSet* pcs, ModeDecisionContext
     ctx->mds0_use_hadamard_blk = ctx->mds0_use_hadamard_sb && fast_candidate_total_count > 1;
     const int32_t blk_bw       = ctx->blk_geom->bwidth;
     ctx->src_var_on = SVT_X86_ONLY_KERNEL_PATHS && !SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) && !ctx->mds0_use_hadamard_blk &&
-        (blk_bw == 16 || blk_bw == 32 || blk_bw == 64) && ctx->blk_geom->bheight <= 64 &&
-        !((blk_bw * ctx->blk_geom->bheight) & 63);
+        ctx->mds0_ctrls.mds0_dist_type != SSD && (blk_bw == 16 || blk_bw == 32 || blk_bw == 64) &&
+        ctx->blk_geom->bheight <= 64 && !((blk_bw * ctx->blk_geom->bheight) & 63);
     if (ctx->src_var_on) {
         ctx->src_var.vf = svt_aom_mefn_ptr[ctx->blk_geom->bsize].vf;
         svt_aom_src_var_prep(&ctx->src_var,
