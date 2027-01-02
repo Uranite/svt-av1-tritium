@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "mc_denoise_tbilateral.h"
@@ -122,7 +123,9 @@ void svt_mcd_simd_tbil_mean_row_u8_sse2(const uint8_t* src_top, const uint8_t* s
             }
             double sw_arr[2];
             _mm_storeu_pd(sw_arr, sumw);
-            const __m128i vres = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, sumw), vhalf));
+            const __m128d ok      = _mm_cmpge_pd(sumw, _mm_set1_pd(TBIL_MINS_SSE2));
+            const __m128d safe_sw = _mm_or_pd(_mm_and_pd(ok, sumw), _mm_andnot_pd(ok, _mm_set1_pd(1.0)));
+            const __m128i vres    = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, safe_sw), vhalf));
             int32_t       out2[4];
             _mm_storeu_si128((__m128i*)(void*)out2, vres);
             for (int k = 0; k < 2; ++k) {
@@ -159,7 +162,9 @@ void svt_mcd_simd_tbil_mean_row_u8_sse2(const uint8_t* src_top, const uint8_t* s
             }
             double sw_arr[2];
             _mm_storeu_pd(sw_arr, sumw);
-            const __m128i vres = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, sumw), vhalf));
+            const __m128d ok      = _mm_cmpge_pd(sumw, _mm_set1_pd(TBIL_MINS_SSE2));
+            const __m128d safe_sw = _mm_or_pd(_mm_and_pd(ok, sumw), _mm_andnot_pd(ok, _mm_set1_pd(1.0)));
+            const __m128i vres    = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, safe_sw), vhalf));
             int32_t       out2[4];
             _mm_storeu_si128((__m128i*)(void*)out2, vres);
             for (int k = 0; k < 2; ++k) {
@@ -228,7 +233,9 @@ void svt_mcd_simd_tbil_mean_row_u16_sse2(const uint16_t* src_top, const uint16_t
             }
             double sw_arr[2];
             _mm_storeu_pd(sw_arr, sumw);
-            const __m128i vres = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, sumw), vhalf));
+            const __m128d ok      = _mm_cmpge_pd(sumw, _mm_set1_pd(TBIL_MINS_SSE2));
+            const __m128d safe_sw = _mm_or_pd(_mm_and_pd(ok, sumw), _mm_andnot_pd(ok, _mm_set1_pd(1.0)));
+            const __m128i vres    = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, safe_sw), vhalf));
             int32_t       out2[4];
             _mm_storeu_si128((__m128i*)(void*)out2, vres);
             for (int k = 0; k < 2; ++k) {
@@ -265,7 +272,9 @@ void svt_mcd_simd_tbil_mean_row_u16_sse2(const uint16_t* src_top, const uint16_t
             }
             double sw_arr[2];
             _mm_storeu_pd(sw_arr, sumw);
-            const __m128i vres = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, sumw), vhalf));
+            const __m128d ok      = _mm_cmpge_pd(sumw, _mm_set1_pd(TBIL_MINS_SSE2));
+            const __m128d safe_sw = _mm_or_pd(_mm_and_pd(ok, sumw), _mm_andnot_pd(ok, _mm_set1_pd(1.0)));
+            const __m128i vres    = _mm_cvttpd_epi32(_mm_add_pd(_mm_div_pd(wsum, safe_sw), vhalf));
             int32_t       out2[4];
             _mm_storeu_si128((__m128i*)(void*)out2, vres);
             for (int k = 0; k < 2; ++k) {
@@ -409,26 +418,37 @@ void svt_mcd_simd_tbil_med3_row_u16_sse2(const uint16_t* src_top, const uint16_t
 void svt_mcd_simd_tbil_med_row_u8_sse2(const uint8_t* src_top, const uint8_t* src_cur, uint8_t* dst, uint32_t stride,
                                        uint32_t width, int32_t diameter, const double* spatial_w,
                                        const double* diff_w_center, bool d2, bool cw, double cw_weight, double* hist) {
-    if (diameter > TBIL_SSE2_SYMM_MAX_DIAM) {
-        svt_mcd_simd_tbil_med_row_u8_c(
-            src_top, src_cur, dst, stride, width, diameter, spatial_w, diff_w_center, d2, cw, cw_weight, hist);
-        return;
-    }
     double        local_hist[256];
     double*       use_hist = hist ? hist : local_hist;
     const int32_t radius   = diameter >> 1;
     const int32_t mid_p    = (int32_t)width - radius;
     const int32_t win      = diameter * diameter;
     int32_t       x        = radius;
+    int32_t       vals_s[2 * TBIL_SSE2_MED_MAX_WIN];
+    double        wts_s[2 * TBIL_SSE2_MED_MAX_WIN];
+    int32_t*      vals_h = NULL;
+    double*       wts_h  = NULL;
+    int32_t*      vals   = vals_s;
+    double*       wts    = wts_s;
+    if (win > TBIL_SSE2_MED_MAX_WIN) {
+        vals_h = (int32_t*)malloc(2u * (size_t)win * sizeof(int32_t));
+        wts_h  = (double*)malloc(2u * (size_t)win * sizeof(double));
+        if (!vals_h || !wts_h) {
+            free(vals_h);
+            free(wts_h);
+            svt_mcd_simd_tbil_med_row_u8_c(
+                src_top, src_cur, dst, stride, width, diameter, spatial_w, diff_w_center, d2, cw, cw_weight, hist);
+            return;
+        }
+        vals = vals_h;
+        wts  = wts_h;
+    }
 
     for (; x + 2 <= mid_p; x += 2) {
         const int32_t c00 = (int32_t)src_cur[x];
         const int32_t c01 = (int32_t)src_cur[x + 1];
         const int32_t cp0 = d2 ? 2 * c00 : c00;
         const int32_t cp1 = d2 ? 2 * c01 : c01;
-
-        int32_t vals[2][TBIL_SSE2_MED_MAX_WIN];
-        double  wts[2][TBIL_SSE2_MED_MAX_WIN];
 
         if (d2) {
             int32_t widx = 0;
@@ -447,14 +467,14 @@ void svt_mcd_simd_tbil_med_row_u8_sse2(const uint8_t* src_top, const uint8_t* sr
                     double wv[2];
                     _mm_storeu_pd(wv, vw);
                     const int32_t sym = win - 1 - widx;
-                    vals[0][widx]     = s10;
-                    wts[0][widx]      = wv[0];
-                    vals[0][sym]      = s20;
-                    wts[0][sym]       = wv[0];
-                    vals[1][widx]     = s11;
-                    wts[1][widx]      = wv[1];
-                    vals[1][sym]      = s21;
-                    wts[1][sym]       = wv[1];
+                    vals[widx]        = s10;
+                    wts[widx]         = wv[0];
+                    vals[sym]         = s20;
+                    wts[sym]          = wv[0];
+                    vals[win + widx]  = s11;
+                    wts[win + widx]   = wv[1];
+                    vals[win + sym]   = s21;
+                    wts[win + sym]    = wv[1];
                 }
             }
         } else {
@@ -468,17 +488,19 @@ void svt_mcd_simd_tbil_med_row_u8_sse2(const uint8_t* src_top, const uint8_t* sr
                                                    tbil_gather2_pd_sse2(diff_w_center, cp0 - s10, cp1 - s11));
                     double        wv[2];
                     _mm_storeu_pd(wv, vw);
-                    vals[0][widx] = s10;
-                    wts[0][widx]  = wv[0];
-                    vals[1][widx] = s11;
-                    wts[1][widx]  = wv[1];
+                    vals[widx]       = s10;
+                    wts[widx]        = wv[0];
+                    vals[win + widx] = s11;
+                    wts[win + widx]  = wv[1];
                 }
             }
         }
 
-        dst[x]     = (uint8_t)mcd_tbil_wmed_bitmask(vals[0], wts[0], win, c00, cw, c00, cw_weight, use_hist);
-        dst[x + 1] = (uint8_t)mcd_tbil_wmed_bitmask(vals[1], wts[1], win, c01, cw, c01, cw_weight, use_hist);
+        dst[x]     = (uint8_t)mcd_tbil_wmed_bitmask(vals, wts, win, c00, cw, c00, cw_weight, use_hist);
+        dst[x + 1] = (uint8_t)mcd_tbil_wmed_bitmask(vals + win, wts + win, win, c01, cw, c01, cw_weight, use_hist);
     }
+    free(vals_h);
+    free(wts_h);
     if (x < mid_p) {
         svt_mcd_simd_tbil_med_row_u8_c(src_top + (x - radius),
                                        src_cur + (x - radius),
@@ -499,7 +521,7 @@ void svt_mcd_simd_tbil_med_row_u16_sse2(const uint16_t* src_top, const uint16_t*
                                         uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,
                                         const double* diff_w_center, bool d2, bool cw, double cw_weight,
                                         int32_t pixel_max, double* hist) {
-    if (!hist || pixel_max > 4095 || diameter > TBIL_SSE2_SYMM_MAX_DIAM) {
+    if (!hist || pixel_max > 4095) {
         svt_mcd_simd_tbil_med_row_u16_c(src_top,
                                         src_cur,
                                         dst,
@@ -519,15 +541,42 @@ void svt_mcd_simd_tbil_med_row_u16_sse2(const uint16_t* src_top, const uint16_t*
     const int32_t mid_p  = (int32_t)width - radius;
     const int32_t win    = diameter * diameter;
     int32_t       x      = radius;
+    int32_t       vals_s[2 * TBIL_SSE2_MED_MAX_WIN];
+    double        wts_s[2 * TBIL_SSE2_MED_MAX_WIN];
+    int32_t*      vals_h = NULL;
+    double*       wts_h  = NULL;
+    int32_t*      vals   = vals_s;
+    double*       wts    = wts_s;
+    if (win > TBIL_SSE2_MED_MAX_WIN) {
+        vals_h = (int32_t*)malloc(2u * (size_t)win * sizeof(int32_t));
+        wts_h  = (double*)malloc(2u * (size_t)win * sizeof(double));
+        if (!vals_h || !wts_h) {
+            free(vals_h);
+            free(wts_h);
+            svt_mcd_simd_tbil_med_row_u16_c(src_top,
+                                            src_cur,
+                                            dst,
+                                            stride,
+                                            width,
+                                            diameter,
+                                            spatial_w,
+                                            diff_w_center,
+                                            d2,
+                                            cw,
+                                            cw_weight,
+                                            pixel_max,
+                                            hist);
+            return;
+        }
+        vals = vals_h;
+        wts  = wts_h;
+    }
 
     for (; x + 2 <= mid_p; x += 2) {
         const int32_t c00 = (int32_t)src_cur[x];
         const int32_t c01 = (int32_t)src_cur[x + 1];
         const int32_t cp0 = d2 ? 2 * c00 : c00;
         const int32_t cp1 = d2 ? 2 * c01 : c01;
-
-        int32_t vals[2][TBIL_SSE2_MED_MAX_WIN];
-        double  wts[2][TBIL_SSE2_MED_MAX_WIN];
 
         if (d2) {
             int32_t widx = 0;
@@ -546,14 +595,14 @@ void svt_mcd_simd_tbil_med_row_u16_sse2(const uint16_t* src_top, const uint16_t*
                     double wv[2];
                     _mm_storeu_pd(wv, vw);
                     const int32_t sym = win - 1 - widx;
-                    vals[0][widx]     = s10;
-                    wts[0][widx]      = wv[0];
-                    vals[0][sym]      = s20;
-                    wts[0][sym]       = wv[0];
-                    vals[1][widx]     = s11;
-                    wts[1][widx]      = wv[1];
-                    vals[1][sym]      = s21;
-                    wts[1][sym]       = wv[1];
+                    vals[widx]        = s10;
+                    wts[widx]         = wv[0];
+                    vals[sym]         = s20;
+                    wts[sym]          = wv[0];
+                    vals[win + widx]  = s11;
+                    wts[win + widx]   = wv[1];
+                    vals[win + sym]   = s21;
+                    wts[win + sym]    = wv[1];
                 }
             }
         } else {
@@ -567,17 +616,19 @@ void svt_mcd_simd_tbil_med_row_u16_sse2(const uint16_t* src_top, const uint16_t*
                                                    tbil_gather2_pd_sse2(diff_w_center, cp0 - s10, cp1 - s11));
                     double        wv[2];
                     _mm_storeu_pd(wv, vw);
-                    vals[0][widx] = s10;
-                    wts[0][widx]  = wv[0];
-                    vals[1][widx] = s11;
-                    wts[1][widx]  = wv[1];
+                    vals[widx]       = s10;
+                    wts[widx]        = wv[0];
+                    vals[win + widx] = s11;
+                    wts[win + widx]  = wv[1];
                 }
             }
         }
 
-        dst[x]     = (uint16_t)mcd_tbil_wmed_bitmask(vals[0], wts[0], win, c00, cw, c00, cw_weight, hist);
-        dst[x + 1] = (uint16_t)mcd_tbil_wmed_bitmask(vals[1], wts[1], win, c01, cw, c01, cw_weight, hist);
+        dst[x]     = (uint16_t)mcd_tbil_wmed_bitmask(vals, wts, win, c00, cw, c00, cw_weight, hist);
+        dst[x + 1] = (uint16_t)mcd_tbil_wmed_bitmask(vals + win, wts + win, win, c01, cw, c01, cw_weight, hist);
     }
+    free(vals_h);
+    free(wts_h);
     if (x < mid_p) {
         svt_mcd_simd_tbil_med_row_u16_c(src_top + (x - radius),
                                         src_cur + (x - radius),

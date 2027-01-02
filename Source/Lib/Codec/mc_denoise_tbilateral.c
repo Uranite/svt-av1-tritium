@@ -523,7 +523,6 @@ void svt_mcd_simd_tbil_mean_row_u8_c(const uint8_t* src_top, const uint8_t* src_
     const int32_t win    = diameter * diameter;
 
     if (d2 && diameter <= TBIL_SYMM_MAX_DIAM) {
-        const int32_t mid = win >> 1;
         for (int32_t x = radius; x < mid_p; ++x) {
             double        wt_buf[(TBIL_SYMM_MAX_DIAM * TBIL_SYMM_MAX_DIAM + 1) / 2];
             double        wsum = 0.0;
@@ -551,7 +550,6 @@ void svt_mcd_simd_tbil_mean_row_u8_c(const uint8_t* src_top, const uint8_t* src_
                     sumw += wt;
                 }
             }
-            (void)mid;
             dst[x] = (sumw >= TBIL_MINS) ? (uint8_t)(int32_t)((wsum / sumw) + 0.5) : src_cur[x];
         }
         return;
@@ -737,8 +735,9 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
     if (!hist || pixel_max > 4095) {
         for (int32_t x = radius; x < mid_p; ++x) {
             TbilTap       taps[TBIL_MAX_WINDOW + 1];
-            const int32_t c0 = (int32_t)src_cur[x];
-            const int32_t cp = d2 ? (c0 << 1) : c0;
+            const int32_t c0_raw = (int32_t)src_cur[x];
+            const int32_t c0     = c0_raw > pixel_max ? pixel_max : c0_raw;
+            const int32_t cp     = d2 ? (c0 << 1) : c0;
             if (d2) {
                 int32_t widx = 0;
                 for (int32_t u = 0; u <= radius; ++u) {
@@ -746,8 +745,8 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
                     const uint16_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
                     const int32_t   vmax = (u < radius) ? diameter : (radius + 1);
                     for (int32_t v = 0; v < vmax; ++v, ++widx) {
-                        const int32_t sv1  = (int32_t)r1[v];
-                        const int32_t sv2  = (int32_t)r2[diameter - 1 - v];
+                        const int32_t sv1  = (int32_t)r1[v] > pixel_max ? pixel_max : (int32_t)r1[v];
+                        const int32_t sv2  = (int32_t)r2[diameter - 1 - v] > pixel_max ? pixel_max : (int32_t)r2[diameter - 1 - v];
                         const int32_t diff = cp - sv1 - sv2;
                         const double  wt   = spatial_w[widx] * diff_w_center[diff];
                         const int32_t sym  = win - 1 - widx;
@@ -762,7 +761,7 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
                 for (int32_t u = 0; u < diameter; ++u) {
                     const uint16_t* r1 = src_top + (size_t)u * stride + (x - radius);
                     for (int32_t v = 0; v < diameter; ++v, ++widx) {
-                        const int32_t sv   = (int32_t)r1[v];
+                        const int32_t sv   = (int32_t)r1[v] > pixel_max ? pixel_max : (int32_t)r1[v];
                         const int32_t diff = cp - sv;
                         taps[widx].val     = sv;
                         taps[widx].w       = spatial_w[widx] * diff_w_center[diff];
@@ -777,8 +776,9 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
     for (int32_t x = radius; x < mid_p; ++x) {
         int32_t       vals[TBIL_MAX_WINDOW];
         double        wts[TBIL_MAX_WINDOW];
-        const int32_t c0 = (int32_t)src_cur[x];
-        const int32_t cp = d2 ? (c0 << 1) : c0;
+        const int32_t c0_raw = (int32_t)src_cur[x];
+        const int32_t c0     = c0_raw > pixel_max ? pixel_max : c0_raw;
+        const int32_t cp     = d2 ? (c0 << 1) : c0;
 
         if (d2) {
             int32_t widx = 0;
@@ -787,8 +787,8 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
                 const uint16_t* r2   = src_top + (size_t)(diameter - 1 - u) * stride + (x - radius);
                 const int32_t   vmax = (u < radius) ? diameter : (radius + 1);
                 for (int32_t v = 0; v < vmax; ++v, ++widx) {
-                    const int32_t sv1  = (int32_t)r1[v];
-                    const int32_t sv2  = (int32_t)r2[diameter - 1 - v];
+                    const int32_t sv1  = (int32_t)r1[v] > pixel_max ? pixel_max : (int32_t)r1[v];
+                    const int32_t sv2  = (int32_t)r2[diameter - 1 - v] > pixel_max ? pixel_max : (int32_t)r2[diameter - 1 - v];
                     const int32_t diff = cp - sv1 - sv2;
                     const double  wt   = spatial_w[widx] * diff_w_center[diff];
                     const int32_t sym  = win - 1 - widx;
@@ -803,7 +803,7 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
             for (int32_t u = 0; u < diameter; ++u) {
                 const uint16_t* r1 = src_top + (size_t)u * stride + (x - radius);
                 for (int32_t v = 0; v < diameter; ++v, ++widx) {
-                    const int32_t sv   = (int32_t)r1[v];
+                    const int32_t sv   = (int32_t)r1[v] > pixel_max ? pixel_max : (int32_t)r1[v];
                     const int32_t diff = cp - sv;
                     vals[widx]         = sv;
                     wts[widx]          = spatial_w[widx] * diff_w_center[diff];
@@ -814,9 +814,12 @@ void svt_mcd_simd_tbil_med_row_u16_c(const uint16_t* src_top, const uint16_t* sr
     }
 }
 
-static inline int32_t tbil_load(const McdPlane* p, int32_t x, int32_t y) {
-    return p->highbd ? (int32_t)((const uint16_t*)p->data)[(size_t)y * p->stride + (uint32_t)x]
-                     : (int32_t)((const uint8_t*)p->data)[(size_t)y * p->stride + (uint32_t)x];
+static inline int32_t tbil_load_clamped(const McdPlane* p, int32_t x, int32_t y, int32_t pixel_max) {
+    if (!p->highbd) {
+        return (int32_t)((const uint8_t*)p->data)[(size_t)y * p->stride + (uint32_t)x];
+    }
+    const int32_t v = (int32_t)((const uint16_t*)p->data)[(size_t)y * p->stride + (uint32_t)x];
+    return v > pixel_max ? pixel_max : v;
 }
 
 static inline void tbil_store(McdPlane* p, int32_t x, int32_t y, int32_t v) {
@@ -842,7 +845,7 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
     const int32_t stopx  = (x + radius < w) ? (x + radius) : (w - 1);
     const int32_t cy     = radius + starty - y;
     const int32_t cx     = radius + startx - x;
-    const int32_t c0     = tbil_load(src, x, y);
+    const int32_t c0     = tbil_load_clamped(src, x, y, pixel_max);
 
     if (restype == TBIL_MEAN) {
         double wsum = 0.0, sumw = 0.0;
@@ -850,8 +853,8 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
             const int32_t wy = (cy + (u - starty)) * diameter;
             for (int32_t v = startx; v <= stopx; ++v) {
                 const int32_t wx   = cx + (v - startx);
-                const int32_t sv   = tbil_load(src, v, u);
-                const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load(src, 2 * x - v, 2 * y - u))
+                const int32_t sv   = tbil_load_clamped(src, v, u, pixel_max);
+                const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load_clamped(src, 2 * x - v, 2 * y - u, pixel_max))
                                             : (d2 ? ((c0 - sv) << 1) : (c0 - sv));
                 const double  wt   = spatial_w[wy + wx] * diff_w_center[diff];
                 wsum += (double)sv * wt;
@@ -870,8 +873,8 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
                 const int32_t wy = (cy + (u - starty)) * diameter;
                 for (int32_t v = startx; v <= stopx; ++v) {
                     const int32_t wx   = cx + (v - startx);
-                    const int32_t sv   = tbil_load(src, v, u);
-                    const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load(src, 2 * x - v, 2 * y - u))
+                    const int32_t sv   = tbil_load_clamped(src, v, u, pixel_max);
+                    const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load_clamped(src, 2 * x - v, 2 * y - u, pixel_max))
                                                 : (d2 ? ((c0 - sv) << 1) : (c0 - sv));
                     vals[n]            = sv;
                     wts[n]             = spatial_w[wy + wx] * diff_w_center[diff];
@@ -886,8 +889,8 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
             const int32_t wy = (cy + (u - starty)) * diameter;
             for (int32_t v = startx; v <= stopx; ++v) {
                 const int32_t wx   = cx + (v - startx);
-                const int32_t sv   = tbil_load(src, v, u);
-                const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load(src, 2 * x - v, 2 * y - u))
+                const int32_t sv   = tbil_load_clamped(src, v, u, pixel_max);
+                const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load_clamped(src, 2 * x - v, 2 * y - u, pixel_max))
                                             : (d2 ? ((c0 - sv) << 1) : (c0 - sv));
                 taps[n].val        = sv;
                 taps[n].w          = spatial_w[wy + wx] * diff_w_center[diff];
@@ -905,8 +908,8 @@ static int32_t tbil_eval_pixel(const McdPlane* src, int32_t x, int32_t y, int32_
         const int32_t wy = (cy + (u - starty)) * diameter;
         for (int32_t v = startx; v <= stopx; ++v) {
             const int32_t wx   = cx + (v - startx);
-            const int32_t sv   = tbil_load(src, v, u);
-            const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load(src, 2 * x - v, 2 * y - u))
+            const int32_t sv   = tbil_load_clamped(src, v, u, pixel_max);
+            const int32_t diff = use_d2 ? ((c0 << 1) - sv - tbil_load_clamped(src, 2 * x - v, 2 * y - u, pixel_max))
                                         : (d2 ? ((c0 - sv) << 1) : (c0 - sv));
             const double  wt   = spatial_w[wy + wx] * diff_w_center[diff];
             pixels[wy + wx]    = (double)sv;
@@ -933,10 +936,12 @@ typedef struct TbilStripeCtx {
     bool            d2;
     int32_t         rt;
     int32_t         pmax;
+    double*         hist_buf;
+    uint32_t        hist_slots;
+    size_t          hist_stride;
 } TbilStripeCtx;
 
 static void tbil_row_stripe_worker(void* arg, uint32_t y_start, uint32_t y_end, uint32_t worker_id) {
-    (void)worker_id;
     const TbilStripeCtx* c        = (const TbilStripeCtx*)arg;
     const McdPlane*      src      = c->src;
     McdPlane*            dst      = c->dst;
@@ -951,14 +956,13 @@ static void tbil_row_stripe_worker(void* arg, uint32_t y_start, uint32_t y_end, 
     const int32_t        rt       = c->rt;
     const int32_t        pmax     = c->pmax;
 
-    double  hist_stack[1024];
     double* hist_heap = NULL;
     double* hist      = NULL;
-    if (rt == TBIL_MEDIAN || rt == TBIL_CWMEDIAN) {
-        if (pmax <= 1023) {
-            hist = hist_stack;
-        } else if (pmax <= 4095) {
-            hist_heap = (double*)malloc(4096u * sizeof(double));
+    if ((rt == TBIL_MEDIAN || rt == TBIL_CWMEDIAN) && diameter > 3 && pmax <= 4095) {
+        if (c->hist_buf && worker_id < c->hist_slots) {
+            hist = c->hist_buf + (size_t)worker_id * c->hist_stride;
+        } else {
+            hist_heap = (double*)malloc(c->hist_stride * sizeof(double));
             hist      = hist_heap;
         }
     }
@@ -1082,7 +1086,7 @@ static void tbil_row_stripe_worker(void* arg, uint32_t y_start, uint32_t y_end, 
 int svt_mcd_tbil_plane_with_ctx_pool(const McdTbilCtx* ctx, uint32_t plane_idx, const McdPlane* src, McdPlane* dst,
                                      McdPool* workers) {
     if (!ctx || plane_idx >= 3 || !src || !dst || !src->data || !dst->data || src->w != dst->w || src->h != dst->h ||
-        src->highbd != dst->highbd) {
+        src->highbd != dst->highbd || src->stride < src->w || dst->stride < dst->w || src->data == dst->data) {
         return MCD_ERR_PARAM;
     }
     const int32_t w        = (int32_t)src->w;
@@ -1100,9 +1104,43 @@ int svt_mcd_tbil_plane_with_ctx_pool(const McdTbilCtx* ctx, uint32_t plane_idx, 
         return MCD_SUCCESS;
     }
 
+    McdPlane        src_clamped = *src;
+    uint16_t*       clamped_buf = NULL;
+    const McdPlane* use_src     = src;
+    if (src->highbd && ctx->pixel_max < 65535) {
+        bool need_clamp = false;
+        const uint16_t pmax_u16 = (uint16_t)ctx->pixel_max;
+        const uint16_t* sp      = (const uint16_t*)src->data;
+        for (int32_t y = 0; y < h && !need_clamp; ++y) {
+            const uint16_t* row = sp + (size_t)y * src->stride;
+            for (int32_t x = 0; x < w; ++x) {
+                if (row[x] > pmax_u16) {
+                    need_clamp = true;
+                    break;
+                }
+            }
+        }
+        if (need_clamp) {
+            clamped_buf = (uint16_t*)malloc((size_t)w * (size_t)h * sizeof(uint16_t));
+            if (!clamped_buf) {
+                return MCD_ERR_NOMEM;
+            }
+            for (int32_t y = 0; y < h; ++y) {
+                const uint16_t* row = sp + (size_t)y * src->stride;
+                uint16_t*       out = clamped_buf + (size_t)y * (size_t)w;
+                for (int32_t x = 0; x < w; ++x) {
+                    out[x] = row[x] > pmax_u16 ? pmax_u16 : row[x];
+                }
+            }
+            src_clamped.data   = clamped_buf;
+            src_clamped.stride = (uint32_t)w;
+            use_src            = &src_clamped;
+        }
+    }
+
     const int32_t dw_half = ctx->pixel_max * (ctx->cfg.d2 ? 2 : 1);
     TbilStripeCtx sc;
-    sc.src      = src;
+    sc.src      = use_src;
     sc.dst      = dst;
     sc.w        = w;
     sc.h        = h;
@@ -1111,12 +1149,22 @@ int svt_mcd_tbil_plane_with_ctx_pool(const McdTbilCtx* ctx, uint32_t plane_idx, 
     sc.sw       = ctx->spatial_weights[plane_idx];
     sc.dw_ctr   = ctx->diff_weights[plane_idx] + dw_half;
     sc.cw_w     = ctx->cw_weight[plane_idx];
-    sc.d2       = ctx->cfg.d2;
-    sc.rt       = ctx->cfg.restype;
-    sc.pmax     = ctx->pixel_max;
+    sc.d2          = ctx->cfg.d2;
+    sc.rt          = ctx->cfg.restype;
+    sc.pmax        = ctx->pixel_max;
+    sc.hist_buf    = NULL;
+    sc.hist_slots  = 0u;
+    sc.hist_stride = (ctx->pixel_max <= 1023) ? 1024u : 4096u;
 
     const uint32_t grain = (diameter >= 7 || sc.rt == TBIL_MLR) ? 8u : 16u;
+    if ((sc.rt == TBIL_MEDIAN || sc.rt == TBIL_CWMEDIAN) && diameter > 3 && sc.pmax <= 4095) {
+        const uint32_t n_thr = (workers && (uint32_t)h > grain) ? svt_mcd_pool_num_threads(workers) : 0u;
+        sc.hist_slots        = n_thr + 1u;
+        sc.hist_buf          = (double*)malloc((size_t)sc.hist_slots * sc.hist_stride * sizeof(double));
+    }
     svt_mcd_pool_parallel_for(workers, (uint32_t)h, grain, tbil_row_stripe_worker, &sc);
+    free(sc.hist_buf);
+    free(clamped_buf);
     return MCD_SUCCESS;
 }
 

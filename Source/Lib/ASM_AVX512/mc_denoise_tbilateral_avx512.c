@@ -26,6 +26,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "mc_denoise_tbilateral.h"
 #include "common_dsp_rtcd.h"
@@ -138,8 +139,10 @@ void svt_mcd_simd_tbil_mean_row_u8_avx512(const uint8_t* src_top, const uint8_t*
             }
             double sw_arr[8];
             _mm512_storeu_pd(sw_arr, sumw);
-            const __m256i vres = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, sumw), vhalf));
-            int32_t       out8[8];
+            const __mmask8 ok      = _mm512_cmp_pd_mask(sumw, _mm512_set1_pd(TBIL_MINS_SIMD512), _CMP_GE_OQ);
+            const __m512d  safe_sw = _mm512_mask_blend_pd(ok, _mm512_set1_pd(1.0), sumw);
+            const __m256i  vres    = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, safe_sw), vhalf));
+            int32_t        out8[8];
             _mm256_storeu_si256((__m256i*)(void*)out8, vres);
             for (int k = 0; k < 8; ++k) {
                 dst[x + k] = (sw_arr[k] >= TBIL_MINS_SIMD512) ? (uint8_t)out8[k] : src_cur[x + k];
@@ -170,8 +173,10 @@ void svt_mcd_simd_tbil_mean_row_u8_avx512(const uint8_t* src_top, const uint8_t*
             }
             double sw_arr[8];
             _mm512_storeu_pd(sw_arr, sumw);
-            const __m256i vres = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, sumw), vhalf));
-            int32_t       out8[8];
+            const __mmask8 ok      = _mm512_cmp_pd_mask(sumw, _mm512_set1_pd(TBIL_MINS_SIMD512), _CMP_GE_OQ);
+            const __m512d  safe_sw = _mm512_mask_blend_pd(ok, _mm512_set1_pd(1.0), sumw);
+            const __m256i  vres    = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, safe_sw), vhalf));
+            int32_t        out8[8];
             _mm256_storeu_si256((__m256i*)(void*)out8, vres);
             for (int k = 0; k < 8; ++k) {
                 dst[x + k] = (sw_arr[k] >= TBIL_MINS_SIMD512) ? (uint8_t)out8[k] : src_cur[x + k];
@@ -236,8 +241,10 @@ void svt_mcd_simd_tbil_mean_row_u16_avx512(const uint16_t* src_top, const uint16
             }
             double sw_arr[8];
             _mm512_storeu_pd(sw_arr, sumw);
-            const __m256i vres = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, sumw), vhalf));
-            int32_t       out8[8];
+            const __mmask8 ok      = _mm512_cmp_pd_mask(sumw, _mm512_set1_pd(TBIL_MINS_SIMD512), _CMP_GE_OQ);
+            const __m512d  safe_sw = _mm512_mask_blend_pd(ok, _mm512_set1_pd(1.0), sumw);
+            const __m256i  vres    = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, safe_sw), vhalf));
+            int32_t        out8[8];
             _mm256_storeu_si256((__m256i*)(void*)out8, vres);
             for (int k = 0; k < 8; ++k) {
                 dst[x + k] = (sw_arr[k] >= TBIL_MINS_SIMD512) ? (uint16_t)out8[k] : src_cur[x + k];
@@ -268,8 +275,10 @@ void svt_mcd_simd_tbil_mean_row_u16_avx512(const uint16_t* src_top, const uint16
             }
             double sw_arr[8];
             _mm512_storeu_pd(sw_arr, sumw);
-            const __m256i vres = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, sumw), vhalf));
-            int32_t       out8[8];
+            const __mmask8 ok      = _mm512_cmp_pd_mask(sumw, _mm512_set1_pd(TBIL_MINS_SIMD512), _CMP_GE_OQ);
+            const __m512d  safe_sw = _mm512_mask_blend_pd(ok, _mm512_set1_pd(1.0), sumw);
+            const __m256i  vres    = _mm512_cvttpd_epi32(_mm512_add_pd(_mm512_div_pd(wsum, safe_sw), vhalf));
+            int32_t        out8[8];
             _mm256_storeu_si256((__m256i*)(void*)out8, vres);
             for (int k = 0; k < 8; ++k) {
                 dst[x + k] = (sw_arr[k] >= TBIL_MINS_SIMD512) ? (uint16_t)out8[k] : src_cur[x + k];
@@ -409,26 +418,37 @@ void svt_mcd_simd_tbil_med_row_u8_avx512(const uint8_t* src_top, const uint8_t* 
                                          uint32_t width, int32_t diameter, const double* spatial_w,
                                          const double* diff_w_center, bool d2, bool cw, double cw_weight,
                                          double* hist) {
-    if (diameter > TBIL_SIMD512_SYMM_MAX_DIAM) {
-        svt_mcd_simd_tbil_med_row_u8_c(
-            src_top, src_cur, dst, stride, width, diameter, spatial_w, diff_w_center, d2, cw, cw_weight, hist);
-        return;
-    }
     double        local_hist[256];
     double*       use_hist = hist ? hist : local_hist;
     const int32_t radius   = diameter >> 1;
     const int32_t mid_p    = (int32_t)width - radius;
     const int32_t win      = diameter * diameter;
     int32_t       x        = radius;
+    int32_t       vals_s[8 * TBIL_SIMD512_MED_MAX_WIN];
+    double        wts_s[8 * TBIL_SIMD512_MED_MAX_WIN];
+    int32_t*      vals_h = NULL;
+    double*       wts_h  = NULL;
+    int32_t*      vals   = vals_s;
+    double*       wts    = wts_s;
+    if (win > TBIL_SIMD512_MED_MAX_WIN) {
+        vals_h = (int32_t*)malloc(8u * (size_t)win * sizeof(int32_t));
+        wts_h  = (double*)malloc(8u * (size_t)win * sizeof(double));
+        if (!vals_h || !wts_h) {
+            free(vals_h);
+            free(wts_h);
+            svt_mcd_simd_tbil_med_row_u8_c(
+                src_top, src_cur, dst, stride, width, diameter, spatial_w, diff_w_center, d2, cw, cw_weight, hist);
+            return;
+        }
+        vals = vals_h;
+        wts  = wts_h;
+    }
 
     for (; x + 8 <= mid_p; x += 8) {
         const __m256i vc0 = load8_u8_i32(src_cur + x);
         const __m256i vcp = d2 ? _mm256_slli_epi32(vc0, 1) : vc0;
         int32_t       c0_arr[8];
         _mm256_storeu_si256((__m256i*)(void*)c0_arr, vc0);
-
-        int32_t vals[8][TBIL_SIMD512_MED_MAX_WIN];
-        double  wts[8][TBIL_SIMD512_MED_MAX_WIN];
 
         if (d2) {
             int32_t widx = 0;
@@ -449,10 +469,10 @@ void svt_mcd_simd_tbil_med_row_u8_avx512(const uint8_t* src_top, const uint8_t* 
                     _mm512_storeu_pd(wv, vw);
                     const int32_t sym = win - 1 - widx;
                     for (int lane = 0; lane < 8; ++lane) {
-                        vals[lane][widx] = pv1[lane];
-                        wts[lane][widx]  = wv[lane];
-                        vals[lane][sym]  = pv2[lane];
-                        wts[lane][sym]   = wv[lane];
+                        vals[lane * win + widx] = pv1[lane];
+                        wts[lane * win + widx]  = wv[lane];
+                        vals[lane * win + sym]  = pv2[lane];
+                        wts[lane * win + sym]   = wv[lane];
                     }
                 }
             }
@@ -470,8 +490,8 @@ void svt_mcd_simd_tbil_med_row_u8_avx512(const uint8_t* src_top, const uint8_t* 
                     _mm256_storeu_si256((__m256i*)(void*)pv, vs1);
                     _mm512_storeu_pd(wv, vw);
                     for (int lane = 0; lane < 8; ++lane) {
-                        vals[lane][widx] = pv[lane];
-                        wts[lane][widx]  = wv[lane];
+                        vals[lane * win + widx] = pv[lane];
+                        wts[lane * win + widx]  = wv[lane];
                     }
                 }
             }
@@ -479,9 +499,11 @@ void svt_mcd_simd_tbil_med_row_u8_avx512(const uint8_t* src_top, const uint8_t* 
 
         for (int lane = 0; lane < 8; ++lane) {
             dst[x + lane] = (uint8_t)mcd_tbil_wmed_bitmask(
-                vals[lane], wts[lane], win, c0_arr[lane], cw, c0_arr[lane], cw_weight, use_hist);
+                vals + lane * win, wts + lane * win, win, c0_arr[lane], cw, c0_arr[lane], cw_weight, use_hist);
         }
     }
+    free(vals_h);
+    free(wts_h);
     if (x < mid_p) {
         svt_mcd_simd_tbil_med_row_u8_c(src_top + (x - radius),
                                        src_cur + (x - radius),
@@ -502,7 +524,7 @@ void svt_mcd_simd_tbil_med_row_u16_avx512(const uint16_t* src_top, const uint16_
                                           uint32_t stride, uint32_t width, int32_t diameter, const double* spatial_w,
                                           const double* diff_w_center, bool d2, bool cw, double cw_weight,
                                           int32_t pixel_max, double* hist) {
-    if (!hist || pixel_max > 4095 || diameter > TBIL_SIMD512_SYMM_MAX_DIAM) {
+    if (!hist || pixel_max > 4095) {
         svt_mcd_simd_tbil_med_row_u16_c(src_top,
                                         src_cur,
                                         dst,
@@ -522,15 +544,42 @@ void svt_mcd_simd_tbil_med_row_u16_avx512(const uint16_t* src_top, const uint16_
     const int32_t mid_p  = (int32_t)width - radius;
     const int32_t win    = diameter * diameter;
     int32_t       x      = radius;
+    int32_t       vals_s[8 * TBIL_SIMD512_MED_MAX_WIN];
+    double        wts_s[8 * TBIL_SIMD512_MED_MAX_WIN];
+    int32_t*      vals_h = NULL;
+    double*       wts_h  = NULL;
+    int32_t*      vals   = vals_s;
+    double*       wts    = wts_s;
+    if (win > TBIL_SIMD512_MED_MAX_WIN) {
+        vals_h = (int32_t*)malloc(8u * (size_t)win * sizeof(int32_t));
+        wts_h  = (double*)malloc(8u * (size_t)win * sizeof(double));
+        if (!vals_h || !wts_h) {
+            free(vals_h);
+            free(wts_h);
+            svt_mcd_simd_tbil_med_row_u16_c(src_top,
+                                            src_cur,
+                                            dst,
+                                            stride,
+                                            width,
+                                            diameter,
+                                            spatial_w,
+                                            diff_w_center,
+                                            d2,
+                                            cw,
+                                            cw_weight,
+                                            pixel_max,
+                                            hist);
+            return;
+        }
+        vals = vals_h;
+        wts  = wts_h;
+    }
 
     for (; x + 8 <= mid_p; x += 8) {
         const __m256i vc0 = load8_u16_i32(src_cur + x);
         const __m256i vcp = d2 ? _mm256_slli_epi32(vc0, 1) : vc0;
         int32_t       c0_arr[8];
         _mm256_storeu_si256((__m256i*)(void*)c0_arr, vc0);
-
-        int32_t vals[8][TBIL_SIMD512_MED_MAX_WIN];
-        double  wts[8][TBIL_SIMD512_MED_MAX_WIN];
 
         if (d2) {
             int32_t widx = 0;
@@ -551,10 +600,10 @@ void svt_mcd_simd_tbil_med_row_u16_avx512(const uint16_t* src_top, const uint16_
                     _mm512_storeu_pd(wv, vw);
                     const int32_t sym = win - 1 - widx;
                     for (int lane = 0; lane < 8; ++lane) {
-                        vals[lane][widx] = pv1[lane];
-                        wts[lane][widx]  = wv[lane];
-                        vals[lane][sym]  = pv2[lane];
-                        wts[lane][sym]   = wv[lane];
+                        vals[lane * win + widx] = pv1[lane];
+                        wts[lane * win + widx]  = wv[lane];
+                        vals[lane * win + sym]  = pv2[lane];
+                        wts[lane * win + sym]   = wv[lane];
                     }
                 }
             }
@@ -572,8 +621,8 @@ void svt_mcd_simd_tbil_med_row_u16_avx512(const uint16_t* src_top, const uint16_
                     _mm256_storeu_si256((__m256i*)(void*)pv, vs1);
                     _mm512_storeu_pd(wv, vw);
                     for (int lane = 0; lane < 8; ++lane) {
-                        vals[lane][widx] = pv[lane];
-                        wts[lane][widx]  = wv[lane];
+                        vals[lane * win + widx] = pv[lane];
+                        wts[lane * win + widx]  = wv[lane];
                     }
                 }
             }
@@ -581,9 +630,11 @@ void svt_mcd_simd_tbil_med_row_u16_avx512(const uint16_t* src_top, const uint16_
 
         for (int lane = 0; lane < 8; ++lane) {
             dst[x + lane] = (uint16_t)mcd_tbil_wmed_bitmask(
-                vals[lane], wts[lane], win, c0_arr[lane], cw, c0_arr[lane], cw_weight, hist);
+                vals + lane * win, wts + lane * win, win, c0_arr[lane], cw, c0_arr[lane], cw_weight, hist);
         }
     }
+    free(vals_h);
+    free(wts_h);
     if (x < mid_p) {
         svt_mcd_simd_tbil_med_row_u16_c(src_top + (x - radius),
                                         src_cur + (x - radius),

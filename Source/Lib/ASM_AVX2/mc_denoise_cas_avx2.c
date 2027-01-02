@@ -24,7 +24,6 @@
  */
 // -mavx2, -ffp-contract=off: float ops bit-match scalar C reference
 #include <immintrin.h>
-#include <math.h>
 #include <stdint.h>
 
 #include "mc_denoise_cas.h"

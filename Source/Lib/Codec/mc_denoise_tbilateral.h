@@ -64,7 +64,8 @@ static inline uint32_t mcd_tbil_ctz64(uint64_t x) {
 
 // O(N) 2-level bitmask histogram weighted median; bit-exact with stable insertion sort
 // because total and per-value hist[v] accumulate taps in exact raster order.
-// hist must have capacity >= 4096; never requires memset.
+// Inputs are clamped to [0, 4095]; hist must have capacity >= min(max_val + 1, 4096) (4096 for full 12-bit).
+// Never requires memset.
 static inline int32_t mcd_tbil_wmed_bitmask(const int32_t* vals, const double* wts, int32_t n, int32_t fallback,
                                             bool cw, int32_t center_val, double cw_weight, double* hist) {
     uint64_t summary = 0;
@@ -73,7 +74,13 @@ static inline int32_t mcd_tbil_wmed_bitmask(const int32_t* vals, const double* w
 
     for (int32_t i = 0; i < n; ++i) {
         const double   w    = wts[i];
-        const uint32_t v    = (uint32_t)vals[i];
+        int32_t        vi   = vals[i];
+        if (vi < 0) {
+            vi = 0;
+        } else if (vi > 4095) {
+            vi = 4095;
+        }
+        const uint32_t v    = (uint32_t)vi;
         const uint32_t wi   = v >> 6;
         const uint64_t wbit = 1ull << wi;
         const uint64_t bbit = 1ull << (v & 63u);
@@ -93,7 +100,13 @@ static inline int32_t mcd_tbil_wmed_bitmask(const int32_t* vals, const double* w
         return fallback;
     }
     if (cw) {
-        const uint32_t v    = (uint32_t)center_val;
+        int32_t cvi = center_val;
+        if (cvi < 0) {
+            cvi = 0;
+        } else if (cvi > 4095) {
+            cvi = 4095;
+        }
+        const uint32_t v    = (uint32_t)cvi;
         const uint32_t wi   = v >> 6;
         const uint64_t wbit = 1ull << wi;
         const uint64_t bbit = 1ull << (v & 63u);

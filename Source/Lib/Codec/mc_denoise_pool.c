@@ -155,12 +155,18 @@ typedef struct McdParJob {
     uint32_t grain;
 #ifdef _WIN32
     volatile LONG next_idx;
-    volatile LONG done_items;
 #else
     uint32_t next_idx;
+#endif
+    uint8_t _pad_next[60];
+#ifdef _WIN32
+    volatile LONG done_items;
+#else
     uint32_t done_items;
 #endif
+    uint8_t           _pad_done[60];
     uint32_t          active_workers;
+    uint64_t          steal_mask;
     bool              is_leaf;
     bool              linked;
     struct McdParJob* prev;
@@ -516,12 +522,24 @@ static void mcd_pool_parallel_for_impl(McdPool* pool, uint32_t total, uint32_t g
     while (mcd_atomic_load_u32(&job.done_items) < total || job.active_workers > 0u) {
         McdParJob* other = mcd_find_stealable_job(pool, true);
         if (other) {
+            uint32_t steal_bit = 64u;
+            for (uint32_t b = 0u; b < 64u; ++b) {
+                if (!(other->steal_mask & (1ull << b))) {
+                    other->steal_mask |= (1ull << b);
+                    steal_bit = b;
+                    break;
+                }
+            }
+            const uint32_t steal_wid = (steal_bit < 64u) ? (pool->num_threads + 1u + steal_bit) : UINT32_MAX;
             ++other->active_workers;
             svt_mcd_mutex_unlock(&pool->lock);
 
-            mcd_run_one_chunk(other, 0u);
+            mcd_run_one_chunk(other, steal_wid);
 
             svt_mcd_mutex_lock(&pool->lock);
+            if (steal_bit < 64u) {
+                other->steal_mask &= ~(1ull << steal_bit);
+            }
             --other->active_workers;
             if (other->active_workers == 0u && mcd_atomic_load_u32(&other->done_items) >= other->total) {
                 svt_mcd_cond_broadcast(&pool->done_cv);

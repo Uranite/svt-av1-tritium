@@ -9,6 +9,7 @@
 // NEON CAS; compiled with -ffp-contract=off (no FMA) to bit-match scalar C reference
 #include <arm_neon.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "mc_denoise_cas.h"
 #include "common_dsp_rtcd.h"
@@ -43,11 +44,8 @@ static inline float32x4_t cas_sharpen_neon(int32x4_t a, int32x4_t b, int32x4_t c
     return vdivq_f32(num, den);
 }
 
-static inline int32x4_t load4_u8_s32_clean(const uint8_t* p) {
-    uint32_t         raw = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-    const uint8x8_t  v8  = vreinterpret_u8_u32(vdup_n_u32(raw));
-    const uint16x8_t v16 = vmovl_u8(v8);
-    return vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(v16)));
+static inline int32x4_t cas_u8_to_s32(uint8x8_t v8) {
+    return vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(vmovl_u8(v8))));
 }
 
 void svt_mcd_simd_cas_row_u8_neon(const uint8_t* above, const uint8_t* cur, const uint8_t* below, uint8_t* dst,
@@ -59,27 +57,56 @@ void svt_mcd_simd_cas_row_u8_neon(const uint8_t* above, const uint8_t* cur, cons
     const int32x4_t   vpeak  = vdupq_n_s32(peak);
 
     uint32_t x = 1;
-    for (; x + 4 < width; x += 4) {
-        const int32x4_t a = load4_u8_s32_clean(above + x - 1);
-        const int32x4_t b = load4_u8_s32_clean(above + x);
-        const int32x4_t c = load4_u8_s32_clean(above + x + 1);
-        const int32x4_t d = load4_u8_s32_clean(cur + x - 1);
-        const int32x4_t e = load4_u8_s32_clean(cur + x);
-        const int32x4_t f = load4_u8_s32_clean(cur + x + 1);
-        const int32x4_t g = load4_u8_s32_clean(below + x - 1);
-        const int32x4_t h = load4_u8_s32_clean(below + x);
-        const int32x4_t i = load4_u8_s32_clean(below + x + 1);
+    for (; x + 8 < width; x += 8) {
+        const uint8x8_t ar0 = vld1_u8(above + x - 1);
+        const uint8x8_t ar1 = vld1_u8(above + x + 1);
+        const uint8x8_t cr0 = vld1_u8(cur + x - 1);
+        const uint8x8_t cr1 = vld1_u8(cur + x + 1);
+        const uint8x8_t br0 = vld1_u8(below + x - 1);
+        const uint8x8_t br1 = vld1_u8(below + x + 1);
 
-        const float32x4_t res = cas_sharpen_neon(a, b, c, d, e, f, g, h, i, vsharp, vlimit);
-        int32x4_t         iv  = vcvtq_s32_f32(vaddq_f32(res, vhalf));
-        iv                    = vminq_s32(vmaxq_s32(iv, vzeroi), vpeak);
+        const float32x4_t r0 = cas_sharpen_neon(cas_u8_to_s32(ar0),
+                                                cas_u8_to_s32(vext_u8(ar0, ar0, 1)),
+                                                cas_u8_to_s32(ar1),
+                                                cas_u8_to_s32(cr0),
+                                                cas_u8_to_s32(vext_u8(cr0, cr0, 1)),
+                                                cas_u8_to_s32(cr1),
+                                                cas_u8_to_s32(br0),
+                                                cas_u8_to_s32(vext_u8(br0, br0, 1)),
+                                                cas_u8_to_s32(br1),
+                                                vsharp,
+                                                vlimit);
+        const float32x4_t r1 = cas_sharpen_neon(cas_u8_to_s32(vext_u8(ar1, ar1, 2)),
+                                                cas_u8_to_s32(vext_u8(ar1, ar1, 3)),
+                                                cas_u8_to_s32(vext_u8(ar1, ar1, 4)),
+                                                cas_u8_to_s32(vext_u8(cr1, cr1, 2)),
+                                                cas_u8_to_s32(vext_u8(cr1, cr1, 3)),
+                                                cas_u8_to_s32(vext_u8(cr1, cr1, 4)),
+                                                cas_u8_to_s32(vext_u8(br1, br1, 2)),
+                                                cas_u8_to_s32(vext_u8(br1, br1, 3)),
+                                                cas_u8_to_s32(vext_u8(br1, br1, 4)),
+                                                vsharp,
+                                                vlimit);
 
-        const uint16x4_t p16 = vqmovun_s32(iv);
-        const uint8x8_t  p8  = vqmovn_u16(vcombine_u16(p16, p16));
-        dst[x + 0]           = vget_lane_u8(p8, 0);
-        dst[x + 1]           = vget_lane_u8(p8, 1);
-        dst[x + 2]           = vget_lane_u8(p8, 2);
-        dst[x + 3]           = vget_lane_u8(p8, 3);
+        int32x4_t iv0 = vminq_s32(vmaxq_s32(vcvtq_s32_f32(vaddq_f32(r0, vhalf)), vzeroi), vpeak);
+        int32x4_t iv1 = vminq_s32(vmaxq_s32(vcvtq_s32_f32(vaddq_f32(r1, vhalf)), vzeroi), vpeak);
+        vst1_u8(dst + x, vqmovn_u16(vcombine_u16(vqmovun_s32(iv0), vqmovun_s32(iv1))));
+    }
+    for (; x + 6 < width; x += 4) {
+        const uint8x8_t ar = vld1_u8(above + x - 1);
+        const uint8x8_t cr = vld1_u8(cur + x - 1);
+        const uint8x8_t br = vld1_u8(below + x - 1);
+
+        const float32x4_t res = cas_sharpen_neon(cas_u8_to_s32(ar), cas_u8_to_s32(vext_u8(ar, ar, 1)),
+                                                 cas_u8_to_s32(vext_u8(ar, ar, 2)), cas_u8_to_s32(cr),
+                                                 cas_u8_to_s32(vext_u8(cr, cr, 1)), cas_u8_to_s32(vext_u8(cr, cr, 2)),
+                                                 cas_u8_to_s32(br), cas_u8_to_s32(vext_u8(br, br, 1)),
+                                                 cas_u8_to_s32(vext_u8(br, br, 2)), vsharp, vlimit);
+        int32x4_t         iv  = vminq_s32(vmaxq_s32(vcvtq_s32_f32(vaddq_f32(res, vhalf)), vzeroi), vpeak);
+        const uint16x4_t  p16 = vqmovun_s32(iv);
+        const uint8x8_t   p8  = vqmovn_u16(vcombine_u16(p16, p16));
+        const uint32_t    out4 = vget_lane_u32(vreinterpret_u32_u8(p8), 0);
+        memcpy(dst + x, &out4, sizeof(out4));
     }
     if (x + 1 < width) {
         svt_mcd_simd_cas_row_u8_c(

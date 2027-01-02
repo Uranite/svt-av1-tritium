@@ -2,12 +2,15 @@
  * Copyright (c) 2026, Uranite
  * GPL-2.0-or-later
  */
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <vector>
 
 #include "common_dsp_rtcd.h"
 #include "gtest/gtest.h"
+#include "mc_denoise_internal.h"
+#include "mc_denoise_pool.h"
 #include "mc_denoise_tbilateral.h"
 
 namespace {
@@ -270,6 +273,145 @@ TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarBitExact) {
         }
     }
     svt_aom_setup_common_rtcd_internal(hw_flags);
+}
+
+TEST(McDenoiseTbilateralTest, ClampsOutOfRangeU16SamplesWithoutOob) {
+    ScopedRtcdRestore restore;
+    const uint32_t w = 24u, h = 16u;
+    const uint32_t pmax = 1023u;
+    std::vector<uint16_t> raw((size_t)w * h), clamped((size_t)w * h);
+    uint32_t seed = 0x7777u;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const uint16_t v = (i % 5u == 0u) ? 65535u : (uint16_t)(lcg(&seed) % 2000u);
+        raw[i] = v;
+        clamped[i] = v > pmax ? (uint16_t)pmax : v;
+    }
+    McdTbilCfg cfg = make_cfg(5, 1.4, 15.0, 1.0, 1, true);
+    McdTbilCtx* ctx = nullptr;
+    ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg, 10u, &ctx), MCD_SUCCESS);
+
+    std::vector<uint16_t> d_raw((size_t)w * h), d_clamp((size_t)w * h);
+    McdPlane pr{w, h, w, true, raw.data()}, pc{w, h, w, true, clamped.data()};
+    McdPlane odr{w, h, w, true, d_raw.data()}, odc{w, h, w, true, d_clamp.data()};
+    ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &pr, &odr), MCD_SUCCESS);
+    ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &pc, &odc), MCD_SUCCESS);
+    EXPECT_EQ(d_raw, d_clamp);
+    svt_mcd_tbil_ctx_destroy(&ctx);
+}
+
+TEST(McDenoiseTbilateralTest, LargeDiameterAnd12BitDiam3MatchScalar) {
+    ScopedRtcdRestore restore;
+    const EbCpuFlags hw = mcd_test_hw_cpu_flags();
+    const EbCpuFlags tiers[] = {
+#if defined(ARCH_X86_64)
+        EB_CPU_FLAGS_SSE2,
+        EB_CPU_FLAGS_SSE4_1,
+        EB_CPU_FLAGS_AVX2,
+#elif defined(ARCH_AARCH64)
+        EB_CPU_FLAGS_NEON,
+#endif
+    };
+    uint32_t seed = 0xabcdef01u;
+    const uint32_t w = 29u, h = 23u;
+
+    // diameter > 15 (!d2)
+    {
+        McdTbilCfg cfg = make_cfg(17, 2.0, 20.0, 1.0, 1, false);
+        McdTbilCtx* ctx = nullptr;
+        ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg, 8u, &ctx), MCD_SUCCESS);
+        std::vector<uint8_t> src((size_t)w * h), ref((size_t)w * h), got((size_t)w * h);
+        for (uint8_t& v : src) v = (uint8_t)(lcg(&seed) & 0xFFu);
+        McdPlane ps{w, h, w, false, src.data()}, pr{w, h, w, false, ref.data()},
+            pg{w, h, w, false, got.data()};
+        svt_aom_setup_common_rtcd_internal(0u);
+        ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pr), MCD_SUCCESS);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            svt_aom_setup_common_rtcd_internal(fl);
+            ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pg), MCD_SUCCESS);
+            EXPECT_EQ(ref, got) << "diam=17 !d2";
+        }
+        svt_mcd_tbil_ctx_destroy(&ctx);
+    }
+
+    // diameter == 3, 12-bit (skips hist allocation)
+    {
+        McdTbilCfg cfg = make_cfg(3, 1.2, 40.0, 2.0, 2, false);
+        McdTbilCtx* ctx = nullptr;
+        ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg, 12u, &ctx), MCD_SUCCESS);
+        std::vector<uint16_t> src((size_t)w * h), ref((size_t)w * h), got((size_t)w * h);
+        for (uint16_t& v : src) v = (uint16_t)(lcg(&seed) & 0xFFFu);
+        McdPlane ps{w, h, w, true, src.data()}, pr{w, h, w, true, ref.data()},
+            pg{w, h, w, true, got.data()};
+        svt_aom_setup_common_rtcd_internal(0u);
+        ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pr), MCD_SUCCESS);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            svt_aom_setup_common_rtcd_internal(fl);
+            ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pg), MCD_SUCCESS);
+            EXPECT_EQ(ref, got) << "diam=3 12b";
+        }
+        svt_mcd_tbil_ctx_destroy(&ctx);
+    }
+}
+
+struct TbilContentionCtx {
+    const McdTbilCtx* tbil;
+    McdPool*          pool;
+    const McdPlane*   src;
+    std::vector<std::vector<uint16_t>>* outs;
+    uint32_t          w;
+    uint32_t          h;
+    std::atomic<int>  rc;
+};
+
+static void tbil_nested_job_fn(void* arg, uint32_t start, uint32_t end, uint32_t) {
+    TbilContentionCtx* c = static_cast<TbilContentionCtx*>(arg);
+    for (uint32_t i = start; i < end; ++i) {
+        McdPlane pd{c->w, c->h, c->w, true, (*c->outs)[i].data()};
+        const int r = svt_mcd_tbil_plane_with_ctx_pool(c->tbil, 0, c->src, &pd, c->pool);
+        if (r != MCD_SUCCESS) {
+            c->rc.store(r, std::memory_order_relaxed);
+        }
+    }
+}
+
+TEST(McDenoiseTbilateralTest, PoolNestedContention12BitDiam5MatchesScalar) {
+    ScopedRtcdRestore restore;
+    const uint32_t w = 48u, h = 36u, n_jobs = 12u;
+    uint32_t seed = 0x55aa33ccu;
+    std::vector<uint16_t> src((size_t)w * h), ref((size_t)w * h);
+    for (uint16_t& v : src) {
+        v = (uint16_t)(lcg(&seed) & 0xFFFu);
+    }
+    McdTbilCfg cfg = make_cfg(5, 1.4, 30.0, 1.5, 2, true);
+    McdTbilCtx* ctx = nullptr;
+    ASSERT_EQ(svt_mcd_tbil_ctx_create(&cfg, 12u, &ctx), MCD_SUCCESS);
+
+    McdPlane ps{w, h, w, true, src.data()};
+    McdPlane pr{w, h, w, true, ref.data()};
+    svt_aom_setup_common_rtcd_internal(0u);
+    ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pr), MCD_SUCCESS);
+
+    svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
+    McdPool* pool = nullptr;
+    ASSERT_EQ(svt_mcd_pool_create(4u, &pool), MCD_SUCCESS);
+    std::vector<std::vector<uint16_t>> outs(n_jobs, std::vector<uint16_t>((size_t)w * h, 0u));
+    TbilContentionCtx c;
+    c.tbil = ctx;
+    c.pool = pool;
+    c.src  = &ps;
+    c.outs = &outs;
+    c.w    = w;
+    c.h    = h;
+    c.rc.store(MCD_SUCCESS, std::memory_order_relaxed);
+    svt_mcd_pool_parallel_for_nested(pool, n_jobs, 1u, tbil_nested_job_fn, &c);
+    EXPECT_EQ(c.rc.load(), MCD_SUCCESS);
+    for (uint32_t i = 0; i < n_jobs; ++i) {
+        EXPECT_EQ(ref, outs[i]) << "job=" << i;
+    }
+    svt_mcd_pool_destroy(&pool, nullptr);
+    svt_mcd_tbil_ctx_destroy(&ctx);
 }
 
 }  // namespace
