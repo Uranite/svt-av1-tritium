@@ -192,6 +192,7 @@ typedef EbErrorType (*EB_FULL_NXN_COST_FUNC)(PictureControlSet* pcs, ModeDecisio
                                              uint64_t lambda, uint64_t lambda_chroma, uint64_t* y_coeff_bits,
                                              uint64_t* cb_coeff_bits, uint64_t* cr_coeff_bits, uint32_t transform_size);
 struct CodingLoopContext_s;
+struct DaalaSourceCache;
 /*
       |-------------------------------------------------------------|
       | ref_idx          0            1           2            3    |
@@ -212,6 +213,11 @@ uint64_t svt_spatial_full_distortion_daala_kernel(uint8_t* input, uint32_t input
 uint64_t svt_spatial_full_distortion_daala_md_kernel(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
                                                      uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
                                                      uint32_t area_width, uint32_t area_height, uint32_t bit_depth);
+uint64_t svt_spatial_full_distortion_daala_md_cached_kernel(uint8_t* input, uint32_t input_offset,
+                                                            uint32_t input_stride, uint8_t* recon, int32_t recon_offset,
+                                                            uint32_t recon_stride, uint32_t area_width,
+                                                            uint32_t area_height, uint32_t bit_depth,
+                                                            struct DaalaSourceCache* src_cache);
 uint64_t svt_aom_daala_to_md_scale(uint64_t dist);
 #ifdef __cplusplus
 }

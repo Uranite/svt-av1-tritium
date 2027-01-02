@@ -4159,7 +4159,7 @@ uint64_t svt_aom_daala_to_md_scale(uint64_t dist) {
 static double svt_daala_rect_dist(const uint8_t* input, uint32_t input_offset, uint32_t input_stride,
                                   const uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
                                   uint32_t area_width, uint32_t area_height, uint32_t bit_depth, int32_t qindex,
-                                  int activity_masking, bool soft_md) {
+                                  int activity_masking, bool soft_md, DaalaSourceCache* src_cache) {
     const uint32_t calc_width  = (area_width + 7) & ~7u;
     const uint32_t calc_height = (area_height + 7) & ~7u;
     const uint32_t coeff_shift = bit_depth > 8 ? bit_depth - 8 : 0;
@@ -4220,7 +4220,7 @@ static double svt_daala_rect_dist(const uint8_t* input, uint32_t input_offset, u
     }
 
     double dist = soft_md
-        ? svt_aom_od_compute_dist_md(input_16bit, recon_16bit, calc_width, calc_height)
+        ? svt_aom_od_compute_dist_md_cached(input_16bit, recon_16bit, calc_width, calc_height, src_cache)
         : svt_aom_od_compute_dist(input_16bit, recon_16bit, calc_width, calc_height, qindex, activity_masking);
     dist *= (double)((uint64_t)area_width * area_height) / (double)((uint64_t)calc_width * calc_height);
     return dist;
@@ -4229,13 +4229,38 @@ static double svt_daala_rect_dist(const uint8_t* input, uint32_t input_offset, u
 static uint64_t svt_spatial_daala_impl(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
                                        uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
                                        uint32_t area_width, uint32_t area_height, uint32_t bit_depth,
-                                       int32_t qindex, int activity_masking, bool soft_md) {
+                                       int32_t qindex, int activity_masking, bool soft_md,
+                                       DaalaSourceCache* src_cache) {
     if (area_width == 0 || area_height == 0) {
         return 0;
     }
 
     const uint32_t tile_size = MAX_TX_SIZE;
-    double         total     = 0.0;
+    if (soft_md && area_width >= 8 && area_height >= 8 && (area_width & 7u) == 0 && (area_height & 7u) == 0 &&
+        area_width <= tile_size && area_height <= tile_size) {
+        if (bit_depth == 8) {
+            return (uint64_t)svt_aom_od_compute_dist_md_u8_strided(input + input_offset,
+                                                                   input_stride,
+                                                                   recon + recon_offset,
+                                                                   recon_stride,
+                                                                   (int)area_width,
+                                                                   (int)area_height,
+                                                                   src_cache);
+        }
+        if (bit_depth == 10) {
+            double total = svt_aom_od_compute_dist_md_u10_strided((const uint16_t*)input + input_offset,
+                                                                  input_stride,
+                                                                  (const uint16_t*)recon + recon_offset,
+                                                                  recon_stride,
+                                                                  (int)area_width,
+                                                                  (int)area_height,
+                                                                  src_cache);
+            return ((uint64_t)total) << 4;
+        }
+    }
+
+    const bool single_tile = area_width <= tile_size && area_height <= tile_size;
+    double     total       = 0.0;
     for (uint32_t y = 0; y < area_height; y += tile_size) {
         const uint32_t tile_h = area_height - y < tile_size ? area_height - y : tile_size;
         for (uint32_t x = 0; x < area_width; x += tile_size) {
@@ -4251,7 +4276,8 @@ static uint64_t svt_spatial_daala_impl(uint8_t* input, uint32_t input_offset, ui
                                          bit_depth,
                                          qindex,
                                          activity_masking,
-                                         soft_md);
+                                         soft_md,
+                                         single_tile ? src_cache : NULL);
         }
     }
 
@@ -4267,12 +4293,21 @@ uint64_t svt_spatial_full_distortion_daala_kernel(uint8_t* input, uint32_t input
                                                   uint32_t area_width, uint32_t area_height, uint32_t bit_depth,
                                                   int32_t qindex, int activity_masking) {
     return svt_spatial_daala_impl(input, input_offset, input_stride, recon, recon_offset, recon_stride,
-                                  area_width, area_height, bit_depth, qindex, activity_masking, false);
+                                  area_width, area_height, bit_depth, qindex, activity_masking, false, NULL);
 }
 
 uint64_t svt_spatial_full_distortion_daala_md_kernel(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
                                                      uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
                                                      uint32_t area_width, uint32_t area_height, uint32_t bit_depth) {
     return svt_spatial_daala_impl(input, input_offset, input_stride, recon, recon_offset, recon_stride,
-                                  area_width, area_height, bit_depth, 0, 1, true);
+                                  area_width, area_height, bit_depth, 0, 1, true, NULL);
+}
+
+uint64_t svt_spatial_full_distortion_daala_md_cached_kernel(uint8_t* input, uint32_t input_offset,
+                                                            uint32_t input_stride, uint8_t* recon, int32_t recon_offset,
+                                                            uint32_t recon_stride, uint32_t area_width,
+                                                            uint32_t area_height, uint32_t bit_depth,
+                                                            DaalaSourceCache* src_cache) {
+    return svt_spatial_daala_impl(input, input_offset, input_stride, recon, recon_offset, recon_stride,
+                                  area_width, area_height, bit_depth, 0, 1, true, src_cache);
 }

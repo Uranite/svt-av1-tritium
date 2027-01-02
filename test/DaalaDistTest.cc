@@ -765,12 +765,318 @@ TEST_F(DaalaHbdScalingTest, SoftActMdContract) {
     ASSERT_LT(md_ratio, std_ratio);
 }
 
+TEST_F(DaalaFullDistTest, FastPowAccuracy) {
+    double max_rel_1_6 = 0.0;
+    double max_rel_1_3 = 0.0;
+    for (int e = -2; e <= 16; ++e) {
+        const double base = std::ldexp(1.0, e);
+        for (int s = 0; s <= 256; ++s) {
+            const double x = base * (1.0 + (double)s / 256.0);
+            if (x < 0.25 || x > 65536.25) {
+                continue;
+            }
+            const double ref6 = std::pow(x, -1.0 / 6.0);
+            const double got6 = svt_aom_daala_fast_pow_neg_1_6(x);
+            max_rel_1_6       = std::max(max_rel_1_6, std::fabs(got6 - ref6) / ref6);
+
+            const double ref3 = std::pow(x, -1.0 / 3.0);
+            const double got3 = svt_aom_daala_fast_pow_neg_1_3(x);
+            max_rel_1_3       = std::max(max_rel_1_3, std::fabs(got3 - ref3) / ref3);
+        }
+    }
+    EXPECT_LT(max_rel_1_6, 1e-4) << "max_rel_1_6=" << max_rel_1_6;
+    EXPECT_LT(max_rel_1_3, 1e-4) << "max_rel_1_3=" << max_rel_1_3;
+
+    // Out-of-range fallback matches std::pow.
+    for (double x : {0.01, 1e9}) {
+        EXPECT_NEAR(svt_aom_daala_fast_pow_neg_1_6(x), std::pow(x, -1.0 / 6.0), 1e-12 * std::pow(x, -1.0 / 6.0));
+        EXPECT_NEAR(svt_aom_daala_fast_pow_neg_1_3(x), std::pow(x, -1.0 / 3.0), 1e-12 * std::pow(x, -1.0 / 3.0));
+    }
+}
+
+TEST_F(DaalaHbdScalingTest, CachedAndStridedParity) {
+    struct Dim {
+        uint32_t w, h;
+    };
+    const Dim dims[] = {{8, 8}, {16, 8}, {8, 32}, {16, 16}, {32, 32}, {64, 64}, {4, 4}, {12, 8}, {20, 12}, {63, 63}};
+    SVTRandom rnd(0, 255);
+    for (const Dim &d : dims) {
+        const uint32_t w       = d.w;
+        const uint32_t h       = d.h;
+        const uint32_t s_str   = w + 19u;
+        const uint32_t r_str   = w + 23u;
+        const uint32_t s_off   = 2u * s_str + 3u;
+        const uint32_t r_off   = 1u * r_str + 5u;
+        const uint32_t s_elems = s_str * (h + 4u);
+        const uint32_t r_elems = r_str * (h + 4u);
+
+        uint8_t  *src8  = (uint8_t *)svt_aom_memalign(32, s_elems);
+        uint8_t  *rec8  = (uint8_t *)svt_aom_memalign(32, r_elems);
+        uint16_t *src10 = (uint16_t *)svt_aom_memalign(32, s_elems * sizeof(uint16_t));
+        uint16_t *rec10 = (uint16_t *)svt_aom_memalign(32, r_elems * sizeof(uint16_t));
+        memset(src8, 0xA5, s_elems);
+        memset(rec8, 0x5A, r_elems);
+        for (uint32_t i = 0; i < s_elems; ++i) src10[i] = 0x3FFu;
+        for (uint32_t i = 0; i < r_elems; ++i) rec10[i] = 0x155u;
+
+        for (uint32_t i = 0; i < h; ++i) {
+            for (uint32_t j = 0; j < w; ++j) {
+                uint8_t sv              = (uint8_t)rnd.random();
+                src8[s_off + i * s_str + j]  = sv;
+                src10[s_off + i * s_str + j] = (uint16_t)((sv << 2) | (j & 3u));
+            }
+        }
+
+        DaalaSourceCache cache8, cache10;
+        cache8.valid  = 0;
+        cache10.valid = 0;
+        for (int trial = 0; trial < 3; ++trial) {
+            for (uint32_t i = 0; i < h; ++i) {
+                for (uint32_t j = 0; j < w; ++j) {
+                    uint8_t rv              = (uint8_t)rnd.random();
+                    rec8[r_off + i * r_str + j]  = rv;
+                    rec10[r_off + i * r_str + j] = (uint16_t)((rv << 2) | ((i + trial) & 3u));
+                }
+            }
+            const uint64_t ref8 = svt_spatial_full_distortion_daala_md_kernel(
+                src8, s_off, s_str, rec8, r_off, r_str, w, h, EB_EIGHT_BIT);
+            const uint64_t got8 = svt_spatial_full_distortion_daala_md_cached_kernel(
+                src8, s_off, s_str, rec8, r_off, r_str, w, h, EB_EIGHT_BIT, &cache8);
+            ASSERT_EQ(got8, ref8) << "8b " << w << "x" << h << " trial=" << trial;
+            ASSERT_EQ(cache8.valid, 1u);
+
+            const uint64_t ref10 = svt_spatial_full_distortion_daala_md_kernel(
+                (uint8_t *)src10, s_off, s_str, (uint8_t *)rec10, r_off, r_str, w, h, EB_TEN_BIT);
+            const uint64_t got10 = svt_spatial_full_distortion_daala_md_cached_kernel(
+                (uint8_t *)src10, s_off, s_str, (uint8_t *)rec10, r_off, r_str, w, h, EB_TEN_BIT, &cache10);
+            ASSERT_EQ(got10, ref10) << "10b " << w << "x" << h << " trial=" << trial;
+            ASSERT_EQ(got10, got8 << 4) << "hbd " << w << "x" << h << " trial=" << trial;
+            ASSERT_EQ(cache10.valid, 1u);
+        }
+
+        if ((w & 7u) == 0 && (h & 7u) == 0 && w >= 8 && h >= 8) {
+            uint16_t xbuf[MAX_TX_SQUARE], ybuf[MAX_TX_SQUARE];
+            for (uint32_t i = 0; i < h; ++i) {
+                for (uint32_t j = 0; j < w; ++j) {
+                    xbuf[i * w + j] = src8[s_off + i * s_str + j];
+                    ybuf[i * w + j] = rec8[r_off + i * r_str + j];
+                }
+            }
+            const double d_ref = svt_aom_od_compute_dist_md(xbuf, ybuf, (int)w, (int)h);
+            const double d_u8 = svt_aom_od_compute_dist_md_u8_strided(
+                src8 + s_off, s_str, rec8 + r_off, r_str, (int)w, (int)h, NULL);
+            const double d_u10 = svt_aom_od_compute_dist_md_u10_strided(
+                src10 + s_off, s_str, rec10 + r_off, r_str, (int)w, (int)h, NULL);
+            ASSERT_DOUBLE_EQ(d_u8, d_ref);
+            ASSERT_DOUBLE_EQ(d_u10, d_ref);
+        }
+
+        svt_aom_free(src8);
+        svt_aom_free(rec8);
+        svt_aom_free(src10);
+        svt_aom_free(rec10);
+    }
+}
+
+#ifdef ARCH_X86_64
+typedef void (*ComputeDiffAndFilterHU8Func)(const uint8_t *x, uint32_t x_stride, const uint8_t *y, uint32_t y_stride,
+                                            int32_t *tmp, uint32_t tmp_stride, uint32_t width, uint32_t height);
+typedef std::tuple<uint32_t, uint32_t, ComputeDiffAndFilterHU8Func, ComputeDiffAndFilterHU8Func> DiffFilterHU8Param;
+
+class DaalaDiffFilterHU8Test : public ::testing::TestWithParam<DiffFilterHU8Param> {
+  protected:
+    void SetUp() override {
+        width_      = std::get<0>(GetParam());
+        height_     = std::get<1>(GetParam());
+        ref_func_   = std::get<2>(GetParam());
+        tst_func_   = std::get<3>(GetParam());
+        x_stride_   = width_ + 9;
+        y_stride_   = width_ + 17;
+        tmp_stride_ = width_ + 5;
+        x_          = (uint8_t *)svt_aom_memalign(32, (size_t)x_stride_ * height_);
+        y_          = (uint8_t *)svt_aom_memalign(32, (size_t)y_stride_ * height_);
+        tmp_ref_    = (int32_t *)svt_aom_memalign(32, sizeof(int32_t) * tmp_stride_ * (height_ + 1));
+        tmp_tst_    = (int32_t *)svt_aom_memalign(32, sizeof(int32_t) * tmp_stride_ * (height_ + 1));
+    }
+    void TearDown() override {
+        svt_aom_free(x_);
+        svt_aom_free(y_);
+        svt_aom_free(tmp_ref_);
+        svt_aom_free(tmp_tst_);
+    }
+    uint32_t                    width_, height_, x_stride_, y_stride_, tmp_stride_;
+    uint8_t                    *x_, *y_;
+    int32_t                    *tmp_ref_, *tmp_tst_;
+    ComputeDiffAndFilterHU8Func ref_func_, tst_func_;
+};
+
+TEST_P(DaalaDiffFilterHU8Test, Correctness) {
+    SVTRandom     rnd(0, 255);
+    const int32_t kGuard = 0x5A3C1E2D;
+    for (uint32_t i = 0; i < height_; ++i) {
+        for (uint32_t j = 0; j < width_; ++j) {
+            x_[i * x_stride_ + j] = (uint8_t)rnd.random();
+            y_[i * y_stride_ + j] = (uint8_t)rnd.random();
+        }
+    }
+    std::fill(tmp_ref_, tmp_ref_ + tmp_stride_ * (height_ + 1), kGuard);
+    std::fill(tmp_tst_, tmp_tst_ + tmp_stride_ * (height_ + 1), kGuard);
+    ref_func_(x_, x_stride_, y_, y_stride_, tmp_ref_, tmp_stride_, width_, height_);
+    tst_func_(x_, x_stride_, y_, y_stride_, tmp_tst_, tmp_stride_, width_, height_);
+    for (uint32_t i = 0; i < height_; ++i) {
+        for (uint32_t j = 0; j < width_; ++j) {
+            ASSERT_EQ(tmp_ref_[i * tmp_stride_ + j], tmp_tst_[i * tmp_stride_ + j]);
+        }
+        for (uint32_t j = width_; j < tmp_stride_; ++j) {
+            ASSERT_EQ(tmp_tst_[i * tmp_stride_ + j], kGuard);
+        }
+    }
+    for (uint32_t j = 0; j < tmp_stride_; ++j) {
+        ASSERT_EQ(tmp_tst_[height_ * tmp_stride_ + j], kGuard);
+    }
+}
+
+TEST_P(DaalaDiffFilterHU8Test, Speed) {
+    SVTRandom rnd(0, 255);
+    for (uint32_t i = 0; i < height_; ++i) {
+        for (uint32_t j = 0; j < width_; ++j) {
+            x_[i * x_stride_ + j] = (uint8_t)rnd.random();
+            y_[i * y_stride_ + j] = (uint8_t)rnd.random();
+        }
+    }
+    uint64_t s0, u0, s1, u1;
+    svt_av1_get_time(&s0, &u0);
+    for (int k = 0; k < 100000; ++k) ref_func_(x_, x_stride_, y_, y_stride_, tmp_ref_, tmp_stride_, width_, height_);
+    svt_av1_get_time(&s1, &u1);
+    const double ref_ms = svt_av1_compute_overall_elapsed_time_ms(s0, u0, s1, u1);
+    svt_av1_get_time(&s0, &u0);
+    for (int k = 0; k < 100000; ++k) tst_func_(x_, x_stride_, y_, y_stride_, tmp_tst_, tmp_stride_, width_, height_);
+    svt_av1_get_time(&s1, &u1);
+    const double tst_ms = svt_av1_compute_overall_elapsed_time_ms(s0, u0, s1, u1);
+    printf("DaalaDiffFilterHU8 [%ux%u]: Ref = %6.2f ms, Test = %6.2f ms (Speedup: %.2f)\n",
+           width_,
+           height_,
+           ref_ms,
+           tst_ms,
+           tst_ms > 0 ? ref_ms / tst_ms : 0.0);
+}
+
+TEST(DaalaAuxKernelsTest, VarAndVarYDistParity) {
+    SVTRandom rnd10(0, 1023);
+    SVTRandom rnde(-10000, 10000);
+    const uint32_t xs = 19, ys = 23, es = 13;
+    uint16_t       x16[xs * 8], y16[ys * 8], x10[xs * 8], y10[ys * 8];
+    uint8_t        x8[xs * 8], y8[ys * 8];
+    int32_t        e_lp[es * 8];
+    for (int i = 0; i < 8; ++i) {
+        for (int j = 0; j < 8; ++j) {
+            uint16_t xv = (uint16_t)rnd10.random();
+            uint16_t yv = (uint16_t)rnd10.random();
+            x10[i * xs + j]  = xv;
+            y10[i * ys + j]  = yv;
+            x16[i * xs + j]  = xv >> 2;
+            y16[i * ys + j]  = yv >> 2;
+            x8[i * xs + j]   = (uint8_t)(xv >> 2);
+            y8[i * ys + j]   = (uint8_t)(yv >> 2);
+            e_lp[i * es + j] = rnde.random();
+        }
+    }
+
+    uint32_t vref[9], vtst[9];
+    uint64_t sref = 0, stst = 0;
+    auto     chk_v = [&](const char *name) {
+        for (int k = 0; k < 9; ++k) ASSERT_EQ(vref[k], vtst[k]) << name << " k=" << k;
+    };
+
+    // diff_and_filter_h_u10 across aligned and unaligned sizes
+    const uint32_t dims[][2] = {{8, 8}, {7, 4}, {12, 8}, {16, 16}, {20, 12}, {32, 32}, {64, 64}};
+    for (const auto &dm : dims) {
+        const uint32_t w = dm[0], h = dm[1], xst = w + 11, yst = w + 15, tst = w + 7;
+        const int32_t  kGuard = 0x5A3C1E2D;
+        uint16_t      *xa     = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * xst * h);
+        uint16_t      *ya     = (uint16_t *)svt_aom_memalign(32, sizeof(uint16_t) * yst * h);
+        int32_t       *tr     = (int32_t *)svt_aom_memalign(32, sizeof(int32_t) * tst * (h + 1));
+        int32_t       *tt     = (int32_t *)svt_aom_memalign(32, sizeof(int32_t) * tst * (h + 1));
+        for (uint32_t i = 0; i < h; ++i) {
+            for (uint32_t j = 0; j < w; ++j) {
+                xa[i * xst + j] = (uint16_t)rnd10.random();
+                ya[i * yst + j] = (uint16_t)rnd10.random();
+            }
+        }
+        std::fill(tr, tr + tst * (h + 1), kGuard);
+        svt_aom_od_compute_diff_and_filter_h_u10_c(xa, xst, ya, yst, tr, tst, w, h);
+        for (int impl = 0; impl < 2; ++impl) {
+            std::fill(tt, tt + tst * (h + 1), kGuard);
+            if (impl == 0) {
+                svt_aom_od_compute_diff_and_filter_h_u10_sse4_1(xa, xst, ya, yst, tt, tst, w, h);
+            } else {
+                svt_aom_od_compute_diff_and_filter_h_u10_avx2(xa, xst, ya, yst, tt, tst, w, h);
+            }
+            for (uint32_t i = 0; i < h; ++i) {
+                for (uint32_t j = 0; j < w; ++j) ASSERT_EQ(tr[i * tst + j], tt[i * tst + j]);
+                for (uint32_t j = w; j < tst; ++j) ASSERT_EQ(tt[i * tst + j], kGuard);
+            }
+            for (uint32_t j = 0; j < tst; ++j) ASSERT_EQ(tt[h * tst + j], kGuard);
+        }
+        svt_aom_free(xa);
+        svt_aom_free(ya);
+        svt_aom_free(tr);
+        svt_aom_free(tt);
+    }
+
+    svt_aom_od_compute_var_8x8_c(x16, xs, vref);
+    svt_aom_od_compute_var_8x8_sse4_1(x16, xs, vtst);
+    chk_v("var_8x8_sse4_1");
+    svt_aom_od_compute_var_8x8_avx2(x16, xs, vtst);
+    chk_v("var_8x8_avx2");
+
+    svt_aom_od_compute_var_8x8_u8_c(x8, xs, vref);
+    svt_aom_od_compute_var_8x8_u8_sse4_1(x8, xs, vtst);
+    chk_v("var_8x8_u8_sse4_1");
+    svt_aom_od_compute_var_8x8_u8_avx2(x8, xs, vtst);
+    chk_v("var_8x8_u8_avx2");
+
+    svt_aom_od_compute_var_8x8_u10_c(x10, xs, vref);
+    svt_aom_od_compute_var_8x8_u10_sse4_1(x10, xs, vtst);
+    chk_v("var_8x8_u10_sse4_1");
+    svt_aom_od_compute_var_8x8_u10_avx2(x10, xs, vtst);
+    chk_v("var_8x8_u10_avx2");
+
+    svt_aom_od_compute_var_y_and_dist_8x8_c(y16, ys, e_lp, es, vref, &sref);
+    svt_aom_od_compute_var_y_and_dist_8x8_sse4_1(y16, ys, e_lp, es, vtst, &stst);
+    chk_v("var_y_dist_sse4_1");
+    ASSERT_EQ(sref, stst);
+    svt_aom_od_compute_var_y_and_dist_8x8_avx2(y16, ys, e_lp, es, vtst, &stst);
+    chk_v("var_y_dist_avx2");
+    ASSERT_EQ(sref, stst);
+
+    svt_aom_od_compute_var_y_and_dist_8x8_u8_c(y8, ys, e_lp, es, vref, &sref);
+    svt_aom_od_compute_var_y_and_dist_8x8_u8_sse4_1(y8, ys, e_lp, es, vtst, &stst);
+    chk_v("var_y_dist_u8_sse4_1");
+    ASSERT_EQ(sref, stst);
+    svt_aom_od_compute_var_y_and_dist_8x8_u8_avx2(y8, ys, e_lp, es, vtst, &stst);
+    chk_v("var_y_dist_u8_avx2");
+    ASSERT_EQ(sref, stst);
+
+    svt_aom_od_compute_var_y_and_dist_8x8_u10_c(y10, ys, e_lp, es, vref, &sref);
+    svt_aom_od_compute_var_y_and_dist_8x8_u10_sse4_1(y10, ys, e_lp, es, vtst, &stst);
+    chk_v("var_y_dist_u10_sse4_1");
+    ASSERT_EQ(sref, stst);
+    svt_aom_od_compute_var_y_and_dist_8x8_u10_avx2(y10, ys, e_lp, es, vtst, &stst);
+    chk_v("var_y_dist_u10_avx2");
+    ASSERT_EQ(sref, stst);
+}
+#endif
+
 // These suites are only instantiated below on x86_64 (SSE4_1/AVX2). Tell
 // gtest that leaving them uninstantiated on other architectures (e.g. ARM64)
 // is intentional, otherwise the verification test fails there.
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DaalaDiffFilterHTest);
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DaalaFilterVTest);
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DaalaVarDist8x8Test);
+#ifdef ARCH_X86_64
+GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(DaalaDiffFilterHU8Test);
+#endif
 
 // Instantiate test suites for x86_64
 #ifdef ARCH_X86_64
@@ -859,6 +1165,28 @@ INSTANTIATE_TEST_SUITE_P(AVX2, DaalaVarDist8x8Test,
                          ::testing::Values(std::make_tuple(
                              svt_aom_od_compute_var_and_dist_8x8_c,
                              svt_aom_od_compute_var_and_dist_8x8_avx2)));
+
+INSTANTIATE_TEST_SUITE_P(
+    SSE4_1, DaalaDiffFilterHU8Test,
+    ::testing::Values(
+        std::make_tuple(8, 8, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1),
+        std::make_tuple(7, 4, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1),
+        std::make_tuple(12, 8, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1),
+        std::make_tuple(16, 16, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1),
+        std::make_tuple(20, 12, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1),
+        std::make_tuple(32, 32, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1),
+        std::make_tuple(64, 64, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_sse4_1)));
+
+INSTANTIATE_TEST_SUITE_P(
+    AVX2, DaalaDiffFilterHU8Test,
+    ::testing::Values(
+        std::make_tuple(8, 8, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2),
+        std::make_tuple(7, 4, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2),
+        std::make_tuple(12, 8, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2),
+        std::make_tuple(16, 16, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2),
+        std::make_tuple(20, 12, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2),
+        std::make_tuple(32, 32, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2),
+        std::make_tuple(64, 64, svt_aom_od_compute_diff_and_filter_h_u8_c, svt_aom_od_compute_diff_and_filter_h_u8_avx2)));
 #endif
 
 }  // namespace

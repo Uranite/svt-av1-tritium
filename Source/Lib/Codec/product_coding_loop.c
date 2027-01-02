@@ -40,6 +40,7 @@
 #include "inter_prediction.h"
 #include "enc_intra_prediction.h"
 #include "mode_decision.h"
+#include "daala_dist.h"
 #include "adaptive_mv_pred.h"
 #include "segmentation.h"
 #include "bitstream_unit.h"
@@ -4892,17 +4893,17 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
     uint64_t daala_pred_dist = 0;
     uint64_t daala_res_dist  = 0;
     if (use_daala_tx && spatial_distortion) {
-        const double   factor          = derive_ssim_threshold_factor_for_tx_type_search(pcs->scs);
-        const uint64_t threshold       = (uint64_t)(factor * best_cost_tx_search);
-        uint64_t       best_daala_cost = UINT64_MAX;
-        const uint32_t qindex_daala    = ctx->blk_ptr->qindex;
-        (void)qindex_daala;
+        const double     factor          = derive_ssim_threshold_factor_for_tx_type_search(pcs->scs);
+        const uint64_t   threshold       = (uint64_t)(factor * best_cost_tx_search);
+        uint64_t         best_daala_cost = UINT64_MAX;
+        DaalaSourceCache src_cache;
+        src_cache.valid = 0;
         for (unsigned i = 0; i < count; ++i) {
             if (trials[i].cost > threshold) {
                 continue;
             }
             EbPictureBufferDesc* recon = tx_recon(ctx, cand_bf, i);
-            uint64_t             dist  = svt_aom_daala_to_md_scale(svt_spatial_full_distortion_daala_md_kernel(
+            uint64_t             dist  = svt_aom_daala_to_md_scale(svt_spatial_full_distortion_daala_md_cached_kernel(
                 input_pic->y_buffer,
                 input_txb_origin_index,
                 input_pic->y_stride,
@@ -4911,7 +4912,8 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
                 recon->y_stride,
                 cropped_tx_width,
                 cropped_tx_height,
-                depth));
+                depth,
+                &src_cache));
             const uint64_t cost = RDCOST(full_lambda, trials[i].bits, dist);
             if (cost < best_daala_cost || (cost == best_daala_cost && trials[i].cost < trials[best_slot].cost)) {
                 best_daala_cost = cost;
@@ -4919,16 +4921,19 @@ static void tx_type_search(PictureControlSet* pcs, ModeDecisionContext* ctx, Mod
                 best_slot       = i;
             }
         }
-        daala_pred_dist = svt_aom_daala_to_md_scale(svt_spatial_full_distortion_daala_md_kernel(
-            input_pic->y_buffer,
-            input_txb_origin_index,
-            input_pic->y_stride,
-            input_bf->pred->y_buffer,
-            (int32_t)txb_origin_index,
-            input_bf->pred->y_stride,
-            cropped_tx_width,
-            cropped_tx_height,
-            depth));
+        if (!residual_only) {
+            daala_pred_dist = svt_aom_daala_to_md_scale(svt_spatial_full_distortion_daala_md_cached_kernel(
+                input_pic->y_buffer,
+                input_txb_origin_index,
+                input_pic->y_stride,
+                input_bf->pred->y_buffer,
+                (int32_t)txb_origin_index,
+                input_bf->pred->y_stride,
+                cropped_tx_width,
+                cropped_tx_height,
+                depth,
+                &src_cache));
+        }
         cand_bf->daala_dist_valid = 1;
     } else if (ssim_level > SSIM_LVL_1) {
         const double   factor         = derive_ssim_threshold_factor_for_tx_type_search(pcs->scs);
@@ -5669,17 +5674,23 @@ static void perform_dct_dct_tx(PictureControlSet* pcs, ModeDecisionContext* ctx,
                 effective_ac_bias,
                 svt_aom_get_psy_energy_cache(ctx, PLANE_Y));
         }
+        DaalaSourceCache daala_src_cache;
+        daala_src_cache.valid = 0;
         if (use_daala_tx) {
-            y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] = svt_spatial_full_distortion_daala_md_kernel(
-                input_pic->y_buffer,
-                input_txb_origin_index,
-                input_pic->y_stride,
-                cand_bf->pred->y_buffer,
-                (int32_t)txb_origin_index,
-                cand_bf->pred->y_stride,
-                cropped_tx_width,
-                cropped_tx_height,
-                SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT);
+            if (!residual_only) {
+                y_full_distortion[DIST_DAALA][DIST_CALC_PREDICTION] =
+                    svt_spatial_full_distortion_daala_md_cached_kernel(
+                        input_pic->y_buffer,
+                        input_txb_origin_index,
+                        input_pic->y_stride,
+                        cand_bf->pred->y_buffer,
+                        (int32_t)txb_origin_index,
+                        cand_bf->pred->y_stride,
+                        cropped_tx_width,
+                        cropped_tx_height,
+                        SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT,
+                        &daala_src_cache);
+            }
             cand_bf->daala_dist_valid = 1;
         }
 
@@ -5721,7 +5732,7 @@ static void perform_dct_dct_tx(PictureControlSet* pcs, ModeDecisionContext* ctx,
                     svt_aom_get_psy_energy_cache(ctx, PLANE_Y));
             }
             if (use_daala_tx) {
-                y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] = svt_spatial_full_distortion_daala_md_kernel(
+                y_full_distortion[DIST_DAALA][DIST_CALC_RESIDUAL] = svt_spatial_full_distortion_daala_md_cached_kernel(
                     input_pic->y_buffer,
                     input_txb_origin_index,
                     input_pic->y_stride,
@@ -5730,7 +5741,8 @@ static void perform_dct_dct_tx(PictureControlSet* pcs, ModeDecisionContext* ctx,
                     cand_bf->recon->y_stride,
                     cropped_tx_width,
                     cropped_tx_height,
-                    SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT);
+                    SVT_EFFECTIVE_HBD_MD(ctx->hbd_md) ? EB_TEN_BIT : EB_EIGHT_BIT,
+                    &daala_src_cache);
             }
         }
         y_full_distortion[DIST_SSD][DIST_CALC_PREDICTION] <<= 4;
