@@ -1140,4 +1140,87 @@ TEST(McDenoiseMeTest,
     svt_mcd_pool_destroy(&pool, nullptr);
 }
 
+TEST(McDenoiseMeTest, SatdImpulseTailReduceRfilterAndPelRefineMaxval) {
+    RtcdGuard guard;
+    const EbCpuFlags hw = mcd_test_hw_cpu_flags();
+    const EbCpuFlags tiers[] = {
+#if defined(ARCH_X86_64)
+        EB_CPU_FLAGS_SSE2,
+        EB_CPU_FLAGS_SSSE3,
+        EB_CPU_FLAGS_SSE4_1,
+        EB_CPU_FLAGS_AVX2,
+#elif defined(ARCH_AARCH64)
+        EB_CPU_FLAGS_NEON,
+#endif
+    };
+
+    // 1. SATD impulse/block parity for 4x4, 8x4, and 12x4 (w % 8 == 4 tail)
+    uint32_t seed = 0x2027u;
+    for (uint32_t w : {4u, 8u, 12u}) {
+        const uint32_t h = 4u;
+        std::vector<uint8_t> a8((size_t)w * h, 0u), b8((size_t)w * h, 0u);
+        std::vector<uint16_t> a10((size_t)w * h, 0u), b10((size_t)w * h, 0u);
+        std::vector<uint16_t> a16((size_t)w * h, 0u), b16((size_t)w * h, 0u);
+        a8[0] = 255u;
+        a10[0] = 1023u;
+        a16[0] = 65535u;
+        for (size_t i = 1; i < (size_t)w * h; ++i) {
+            a8[i] = (uint8_t)(lcg_next(seed) & 0xFFu);
+            b8[i] = (uint8_t)(lcg_next(seed) & 0xFFu);
+            a10[i] = (uint16_t)(lcg_next(seed) & 0x3FFu);
+            b10[i] = (uint16_t)(lcg_next(seed) & 0x3FFu);
+            a16[i] = (uint16_t)(lcg_next(seed) & 0xFFFFu);
+            b16[i] = (uint16_t)(lcg_next(seed) & 0xFFFFu);
+        }
+        svt_aom_setup_common_rtcd_internal(0u);
+        const uint64_t r8 = svt_mcd_simd_satd_u8u8(a8.data(), (int32_t)w, b8.data(), (int32_t)w, w, h, 0u);
+        const uint64_t r10 = svt_mcd_simd_satd_u10u10(a10.data(), (int32_t)w, b10.data(), (int32_t)w, w, h, 0u);
+        const uint64_t r16 = svt_mcd_simd_satd_u16u16(a16.data(), (int32_t)w, b16.data(), (int32_t)w, w, h, 0u);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            svt_aom_setup_common_rtcd_internal(fl);
+            EXPECT_EQ(r8, svt_mcd_simd_satd_u8u8(a8.data(), (int32_t)w, b8.data(), (int32_t)w, w, h, 0u)) << "w=" << w;
+            EXPECT_EQ(r10, svt_mcd_simd_satd_u10u10(a10.data(), (int32_t)w, b10.data(), (int32_t)w, w, h, 0u)) << "w=" << w;
+            EXPECT_EQ(r16, svt_mcd_simd_satd_u16u16(a16.data(), (int32_t)w, b16.data(), (int32_t)w, w, h, 0u)) << "w=" << w;
+        }
+    }
+
+    // 2. reduce_row_u8 across rfilter = 0, 1, 2
+    {
+        const uint32_t sw = 40u, sh = 16u, w2 = 20u, h2 = 8u;
+        std::vector<uint8_t> src((size_t)sw * sh);
+        for (uint8_t& v : src) v = (uint8_t)(lcg_next(seed) & 0xFFu);
+        std::vector<uint8_t> ref(w2), got(w2), tmp(sw);
+        for (int32_t rf = 0; rf <= 2; ++rf) {
+            for (uint32_t y : {0u, 3u, h2 - 1u}) {
+                svt_aom_setup_common_rtcd_internal(0u);
+                svt_mcd_simd_reduce_row_u8(src.data(), sw, sw, sh, y, w2, h2, rf, ref.data(), tmp.data());
+                for (EbCpuFlags fl : tiers) {
+                    if ((hw & fl) != fl) continue;
+                    svt_aom_setup_common_rtcd_internal(fl);
+                    svt_mcd_simd_reduce_row_u8(src.data(), sw, sw, sh, y, w2, h2, rf, got.data(), tmp.data());
+                    EXPECT_EQ(ref, got) << "rf=" << rf << " y=" << y;
+                }
+            }
+        }
+    }
+
+    // 3. pel_refine_u8 with maxval < 255
+    {
+        const uint32_t tw = 24u, th = 12u, maxval = 200u;
+        std::vector<uint8_t> src((size_t)tw * th), ref((size_t)tw * th), got((size_t)tw * th);
+        for (uint8_t& v : src) v = (uint8_t)(lcg_next(seed) % (maxval + 1u));
+        for (int32_t mode = 0; mode <= 6; ++mode) {
+            svt_aom_setup_common_rtcd_internal(0u);
+            svt_mcd_simd_pel_refine_u8(src.data(), tw, tw, th, ref.data(), tw, maxval, mode);
+            for (EbCpuFlags fl : tiers) {
+                if ((hw & fl) != fl) continue;
+                svt_aom_setup_common_rtcd_internal(fl);
+                svt_mcd_simd_pel_refine_u8(src.data(), tw, tw, th, got.data(), tw, maxval, mode);
+                EXPECT_EQ(ref, got) << "mode=" << mode;
+            }
+        }
+    }
+}
+
 }  // namespace

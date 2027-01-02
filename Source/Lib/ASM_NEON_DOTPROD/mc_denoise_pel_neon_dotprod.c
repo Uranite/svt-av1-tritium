@@ -10,6 +10,7 @@
 #include <arm_neon.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "mc_denoise.h"
 #include "mc_denoise_simd.h"
@@ -29,7 +30,7 @@ void svt_mcd_simd_reduce_row_u8_neon_dotprod(const uint8_t* src, uint32_t sstrid
     const uint8_t* r1 = src + (size_t)y1 * sstride;
 
     if (rfilter == 0) {
-        static const uint8_t perm_lo[16] = {0, 1, 16, 17, 2, 3, 18, 19, 4, 5, 20, 21, 6, 7, 22, 23};
+        static const uint8_t perm_lo[16] = {0, 1, 8, 9, 2, 3, 10, 11, 4, 5, 12, 13, 6, 7, 14, 15};
         const uint8x16_t     tbl         = vld1q_u8(perm_lo);
         const uint8x16_t     ones        = vdupq_n_u8(1);
         const uint32x4_t     two         = vdupq_n_u32(2);
@@ -39,10 +40,7 @@ void svt_mcd_simd_reduce_row_u8_neon_dotprod(const uint8_t* src, uint32_t sstrid
             const uint32x4_t s    = vshrq_n_u32(vdotq_u32(two, vqtbl1q_u8(pair, tbl), ones), 2);
             const uint16x4_t p16  = vmovn_u32(s);
             const uint8x8_t  p8   = vmovn_u16(vcombine_u16(p16, p16));
-            dst[x + 0]            = vget_lane_u8(p8, 0);
-            dst[x + 1]            = vget_lane_u8(p8, 1);
-            dst[x + 2]            = vget_lane_u8(p8, 2);
-            dst[x + 3]            = vget_lane_u8(p8, 3);
+            do { const uint32_t out4 = vget_lane_u32(vreinterpret_u32_u8(p8), 0); memcpy(dst + x, &out4, sizeof(out4)); } while (0);
         }
         for (; x < w2; ++x) {
             const uint32_t x0 = pel_minu(2u * x, src_w - 1u);
@@ -90,18 +88,13 @@ void svt_mcd_simd_reduce_row_u8_neon_dotprod(const uint8_t* src, uint32_t sstrid
         const uint32x4_t     c4        = vdupq_n_u32(4);
         uint32_t             x         = 1u;
         for (; x + 4u < w2; x += 4u) {
-            const uint8x16_t raw = vcombine_u8(vld1_u8(tmp + 2u * x - 1u), vld1_u8(tmp + 2u * x + 7u - 4u));
-            (void)raw;
             const uint8x8_t  lo  = vld1_u8(tmp + 2u * x - 1u);
             const uint8x8_t  hi  = vld1_u8(tmp + 2u * x + 1u);
-            const uint8x16_t buf = vcombine_u8(lo, vext_u8(lo, hi, 6));
+            const uint8x16_t buf = vcombine_u8(lo, vext_u8(hi, hi, 6));
             const uint32x4_t s   = vshrq_n_u32(vdotq_u32(c4, vqtbl1q_u8(buf, tbl1), wt1), 3);
             const uint16x4_t p16 = vmovn_u32(s);
             const uint8x8_t  p8  = vmovn_u16(vcombine_u16(p16, p16));
-            dst[x + 0]           = vget_lane_u8(p8, 0);
-            dst[x + 1]           = vget_lane_u8(p8, 1);
-            dst[x + 2]           = vget_lane_u8(p8, 2);
-            dst[x + 3]           = vget_lane_u8(p8, 3);
+            do { const uint32_t out4 = vget_lane_u32(vreinterpret_u32_u8(p8), 0); memcpy(dst + x, &out4, sizeof(out4)); } while (0);
         }
         for (; x + 1u < w2; ++x) {
             const uint32_t v = (uint32_t)tmp[2u * x - 1u] + 3u * ((uint32_t)tmp[2u * x] + tmp[2u * x + 1u]) +
@@ -162,16 +155,13 @@ void svt_mcd_simd_reduce_row_u8_neon_dotprod(const uint8_t* src, uint32_t sstrid
     for (; x + 4u < w2; x += 4u) {
         const uint8x8_t  v0  = vld1_u8(tmp + 2u * x - 2u);
         const uint8x8_t  v1  = vld1_u8(tmp + 2u * x + 2u);
-        const uint8x16_t ba  = vcombine_u8(v0, vext_u8(v0, v1, 4));
+        const uint8x16_t ba  = vcombine_u8(v0, vext_u8(v1, v1, 4));
         const uint8x16_t bb  = vcombine_u8(v1, vdup_n_u8(0));
         uint32x4_t       sum = vdotq_u32(c16, vqtbl1q_u8(ba, tbl2a), wt2a);
         sum                  = vdotq_u32(sum, vqtbl1q_u8(bb, tbl2b), wt2b);
         const uint16x4_t p16 = vmovn_u32(vshrq_n_u32(sum, 5));
         const uint8x8_t  p8  = vmovn_u16(vcombine_u16(p16, p16));
-        dst[x + 0]           = vget_lane_u8(p8, 0);
-        dst[x + 1]           = vget_lane_u8(p8, 1);
-        dst[x + 2]           = vget_lane_u8(p8, 2);
-        dst[x + 3]           = vget_lane_u8(p8, 3);
+        do { const uint32_t out4 = vget_lane_u32(vreinterpret_u32_u8(p8), 0); memcpy(dst + x, &out4, sizeof(out4)); } while (0);
     }
     for (; x + 1u < w2; ++x) {
         const uint32_t v = (uint32_t)tmp[2u * x - 2u] + tmp[2u * x + 3u] +

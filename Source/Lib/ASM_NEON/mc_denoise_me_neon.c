@@ -228,8 +228,10 @@ static inline uint32_t satd_4x4_u8_neon(const uint8_t* s, int32_t sp, const uint
 
     const int16x4_t  u0 = vadd_s16(T0, T1), u1 = vsub_s16(T0, T1);
     const int16x4_t  u2 = vadd_s16(T2, T3), u3 = vsub_s16(T2, T3);
-    const uint16x4_t s01 = vadd_u16(vreinterpret_u16_s16(vabs_s16(u0)), vreinterpret_u16_s16(vabs_s16(u1)));
-    const uint16x4_t s23 = vadd_u16(vreinterpret_u16_s16(vabs_s16(u2)), vreinterpret_u16_s16(vabs_s16(u3)));
+    const int16x4_t  c0 = vadd_s16(u0, u2), c1 = vadd_s16(u1, u3);
+    const int16x4_t  c2 = vsub_s16(u0, u2), c3 = vsub_s16(u1, u3);
+    const uint16x4_t s01 = vadd_u16(vreinterpret_u16_s16(vabs_s16(c0)), vreinterpret_u16_s16(vabs_s16(c1)));
+    const uint16x4_t s23 = vadd_u16(vreinterpret_u16_s16(vabs_s16(c2)), vreinterpret_u16_s16(vabs_s16(c3)));
     return (uint32_t)vaddlv_u16(vadd_u16(s01, s23)) >> 1;
 }
 
@@ -257,8 +259,10 @@ static inline uint32_t satd_8x4_u8_neon(const uint8_t* s, int32_t sp, const uint
 
     const int16x8_t  u0 = vaddq_s16(T0, T1), u1 = vsubq_s16(T0, T1);
     const int16x8_t  u2 = vaddq_s16(T2, T3), u3 = vsubq_s16(T2, T3);
-    const uint16x8_t s01 = vaddq_u16(vreinterpretq_u16_s16(vabsq_s16(u0)), vreinterpretq_u16_s16(vabsq_s16(u1)));
-    const uint16x8_t s23 = vaddq_u16(vreinterpretq_u16_s16(vabsq_s16(u2)), vreinterpretq_u16_s16(vabsq_s16(u3)));
+    const int16x8_t  c0 = vaddq_s16(u0, u2), c1 = vaddq_s16(u1, u3);
+    const int16x8_t  c2 = vsubq_s16(u0, u2), c3 = vsubq_s16(u1, u3);
+    const uint16x8_t s01 = vaddq_u16(vreinterpretq_u16_s16(vabsq_s16(c0)), vreinterpretq_u16_s16(vabsq_s16(c1)));
+    const uint16x8_t s23 = vaddq_u16(vreinterpretq_u16_s16(vabsq_s16(c2)), vreinterpretq_u16_s16(vabsq_s16(c3)));
     return (uint32_t)vaddlvq_u16(vaddq_u16(s01, s23)) >> 1;
 }
 
@@ -304,8 +308,10 @@ static inline uint64_t satd_4x4_u16_neon(const uint16_t* s, int32_t sp, const ui
 
     const int32x4_t  u0 = vaddq_s32(T0, T1), u1 = vsubq_s32(T0, T1);
     const int32x4_t  u2 = vaddq_s32(T2, T3), u3 = vsubq_s32(T2, T3);
-    const uint32x4_t s01 = vaddq_u32(vreinterpretq_u32_s32(vabsq_s32(u0)), vreinterpretq_u32_s32(vabsq_s32(u1)));
-    const uint32x4_t s23 = vaddq_u32(vreinterpretq_u32_s32(vabsq_s32(u2)), vreinterpretq_u32_s32(vabsq_s32(u3)));
+    const int32x4_t  c0 = vaddq_s32(u0, u2), c1 = vaddq_s32(u1, u3);
+    const int32x4_t  c2 = vsubq_s32(u0, u2), c3 = vsubq_s32(u1, u3);
+    const uint32x4_t s01 = vaddq_u32(vreinterpretq_u32_s32(vabsq_s32(c0)), vreinterpretq_u32_s32(vabsq_s32(c1)));
+    const uint32x4_t s23 = vaddq_u32(vreinterpretq_u32_s32(vabsq_s32(c2)), vreinterpretq_u32_s32(vabsq_s32(c3)));
     return (vaddlvq_u32(s01) + vaddlvq_u32(s23)) >> 1;
 }
 

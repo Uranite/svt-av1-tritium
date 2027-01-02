@@ -18,6 +18,10 @@
 void svt_mcd_simd_pel_refine_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                                           uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t imax = (int32_t)maxval;
+    if (maxval < 255u) {
+        svt_mcd_simd_pel_refine_u8_c(src, sstride, tw, th, dst, dstride, maxval, mode);
+        return;
+    }
 
     switch (mode) {
     case MCD_PEL_BILIN_H:
@@ -98,10 +102,8 @@ void svt_mcd_simd_pel_refine_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, 
                     const int32x4_t  sum = vshrq_n_s32(vusdotq_s32(c8, vqtbl1q_u8(buf, tbl_b), f_b), 4);
                     const uint16x4_t p16 = vqmovun_s32(sum);
                     const uint8x8_t  p8  = vqmovn_u16(vcombine_u16(p16, p16));
-                    d[x + 0]             = vget_lane_u8(p8, 0);
-                    d[x + 1]             = vget_lane_u8(p8, 1);
-                    d[x + 2]             = vget_lane_u8(p8, 2);
-                    d[x + 3]             = vget_lane_u8(p8, 3);
+                    const uint32_t   out4 = vget_lane_u32(vreinterpret_u32_u8(p8), 0);
+                    memcpy(d + x, &out4, sizeof(out4));
                 }
                 for (; x < tw - 3u; ++x) {
                     const int32_t v = (-(int32_t)s[x - 1u] - (int32_t)s[x + 2u] +
@@ -184,10 +186,8 @@ void svt_mcd_simd_pel_refine_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, 
                     sum                  = vusdotq_s32(sum, vqtbl1q_u8(b1, tbl_w1), f_w1);
                     const uint16x4_t p16 = vqmovun_s32(vshrq_n_s32(sum, 5));
                     const uint8x8_t  p8  = vqmovn_u16(vcombine_u16(p16, p16));
-                    d[x + 0]             = vget_lane_u8(p8, 0);
-                    d[x + 1]             = vget_lane_u8(p8, 1);
-                    d[x + 2]             = vget_lane_u8(p8, 2);
-                    d[x + 3]             = vget_lane_u8(p8, 3);
+                    const uint32_t   out4 = vget_lane_u32(vreinterpret_u32_u8(p8), 0);
+                    memcpy(d + x, &out4, sizeof(out4));
                 }
                 for (; x < tw - 4u; ++x) {
                     const int32_t v = ((int32_t)s[x - 2u] - 5 * (int32_t)s[x - 1u] +

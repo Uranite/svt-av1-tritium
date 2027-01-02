@@ -47,7 +47,11 @@ uint64_t svt_mcd_simd_sad_u8u8_avx512(const uint8_t* a, int32_t sa, const uint8_
             vacc             = _mm512_add_epi64(vacc, _mm512_sad_epu8(va, vb));
         }
         if (x < w) {
-            tail += svt_mcd_simd_sad_u8u8_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
+            const uint32_t   rem = w - x;
+            const __mmask64  mk  = (rem >= 64u) ? ~(uint64_t)0 : ((1ull << rem) - 1ull);
+            const __m512i    va  = _mm512_maskz_loadu_epi8(mk, a + x);
+            const __m512i    vb  = _mm512_maskz_loadu_epi8(mk, b + x);
+            vacc                 = _mm512_add_epi64(vacc, _mm512_sad_epu8(va, vb));
         }
         if (bound && y + 1u < h) {
             const uint64_t so_far = tail + (uint64_t)_mm512_reduce_add_epi64(vacc);
@@ -79,7 +83,13 @@ uint64_t svt_mcd_simd_sad_u16u16_avx512(const uint16_t* a, int32_t sa, const uin
             vacc             = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
         }
         if (x < w) {
-            tail += svt_mcd_simd_sad_u16u16_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
+            const uint32_t  rem = w - x;
+            const __mmask32 mk  = (rem >= 32u) ? ~(uint32_t)0 : ((1u << rem) - 1u);
+            const __m512i   va  = _mm512_maskz_loadu_epi16(mk, a + x);
+            const __m512i   vb  = _mm512_maskz_loadu_epi16(mk, b + x);
+            const __m512i   d   = _mm512_or_si512(_mm512_subs_epu16(va, vb), _mm512_subs_epu16(vb, va));
+            vacc                = _mm512_add_epi32(vacc, _mm512_unpacklo_epi16(d, z));
+            vacc                = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
         }
         if (bound && (y & 3u) == 3u && y + 1u < h) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);
@@ -111,7 +121,13 @@ uint64_t svt_mcd_simd_sad_u8u16_avx512(const uint8_t* a, int32_t sa, const uint1
             vacc             = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
         }
         if (x < w) {
-            tail += svt_mcd_simd_sad_u8u16_avx2(a + x, sa, b + x, sb, w - x, 1u, 0);
+            const uint32_t  rem = w - x;
+            const __mmask32 mk  = (rem >= 32u) ? ~(uint32_t)0 : ((1u << rem) - 1u);
+            const __m512i   va  = _mm512_cvtepu8_epi16(_mm256_maskz_loadu_epi8(mk, a + x));
+            const __m512i   vb  = _mm512_maskz_loadu_epi16(mk, b + x);
+            const __m512i   d   = _mm512_or_si512(_mm512_subs_epu16(va, vb), _mm512_subs_epu16(vb, va));
+            vacc                = _mm512_add_epi32(vacc, _mm512_unpacklo_epi16(d, z));
+            vacc                = _mm512_add_epi32(vacc, _mm512_unpackhi_epi16(d, z));
         }
         if (bound && (y & 3u) == 3u && y + 1u < h) {
             const uint64_t so_far = tail + (uint64_t)(uint32_t)_mm512_reduce_add_epi32(vacc);

@@ -86,13 +86,13 @@ uint64_t svt_mcd_simd_sad_u8u16_sve2(const uint8_t* a, int32_t sa, const uint16_
                                      uint32_t h, uint64_t bound) {
     const uint32_t vl16  = (uint32_t)svcnth();
     const svbool_t pgall = svptrue_b32();
-    uint64_t       total = 0;
+    svuint32_t acce  = svdup_n_u32(0);
+    svuint32_t acco  = svdup_n_u32(0);
+    uint64_t   total = 0;
 
     for (uint32_t y = 0; y < h; ++y) {
-        const uint8_t*  ra   = a + (ptrdiff_t)y * sa;
-        const uint16_t* rb   = b + (ptrdiff_t)y * sb;
-        svuint32_t      acce = svdup_n_u32(0);
-        svuint32_t      acco = svdup_n_u32(0);
+        const uint8_t*  ra = a + (ptrdiff_t)y * sa;
+        const uint16_t* rb = b + (ptrdiff_t)y * sb;
         for (uint32_t x = 0; x < w; x += vl16) {
             const svbool_t   pg = svwhilelt_b16(x, w);
             const svuint16_t va = svld1ub_u16(pg, ra + x);
@@ -100,25 +100,32 @@ uint64_t svt_mcd_simd_sad_u8u16_sve2(const uint8_t* a, int32_t sa, const uint16_
             acce                = svabalb_u32(acce, va, vb);
             acco                = svabalt_u32(acco, va, vb);
         }
-        total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
-        if (bound && y + 1u < h && total >= bound) {
-            return total;
+        if (bound && y + 1u < h) {
+            const uint64_t so_far = total + svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+            if (so_far >= bound) {
+                return so_far;
+            }
+        }
+        if ((y & 63u) == 63u) {
+            total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+            acce = svdup_n_u32(0);
+            acco = svdup_n_u32(0);
         }
     }
-    return total;
+    return total + svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
 }
 
 uint64_t svt_mcd_simd_sad_u16u8_sve2(const uint16_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w,
                                      uint32_t h, uint64_t bound) {
     const uint32_t vl16  = (uint32_t)svcnth();
     const svbool_t pgall = svptrue_b32();
+    svuint32_t     acce  = svdup_n_u32(0);
+    svuint32_t     acco  = svdup_n_u32(0);
     uint64_t       total = 0;
 
     for (uint32_t y = 0; y < h; ++y) {
-        const uint16_t* ra   = a + (ptrdiff_t)y * sa;
-        const uint8_t*  rb   = b + (ptrdiff_t)y * sb;
-        svuint32_t      acce = svdup_n_u32(0);
-        svuint32_t      acco = svdup_n_u32(0);
+        const uint16_t* ra = a + (ptrdiff_t)y * sa;
+        const uint8_t*  rb = b + (ptrdiff_t)y * sb;
         for (uint32_t x = 0; x < w; x += vl16) {
             const svbool_t   pg = svwhilelt_b16(x, w);
             const svuint16_t va = svld1_u16(pg, ra + x);
@@ -126,12 +133,19 @@ uint64_t svt_mcd_simd_sad_u16u8_sve2(const uint16_t* a, int32_t sa, const uint8_
             acce                = svabalb_u32(acce, va, vb);
             acco                = svabalt_u32(acco, va, vb);
         }
-        total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
-        if (bound && y + 1u < h && total >= bound) {
-            return total;
+        if (bound && y + 1u < h) {
+            const uint64_t so_far = total + svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+            if (so_far >= bound) {
+                return so_far;
+            }
+        }
+        if ((y & 63u) == 63u) {
+            total += svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
+            acce = svdup_n_u32(0);
+            acco = svdup_n_u32(0);
         }
     }
-    return total;
+    return total + svaddv_u32(pgall, acce) + svaddv_u32(pgall, acco);
 }
 
 static inline void hadamard4_s16_sve2(svbool_t pg, svint16_t x0, svint16_t x1, svint16_t x2, svint16_t x3,

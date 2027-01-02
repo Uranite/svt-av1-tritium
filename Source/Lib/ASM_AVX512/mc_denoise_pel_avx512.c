@@ -35,9 +35,7 @@ static inline uint32_t pel512_minu(uint32_t a, uint32_t b) {
 }
 
 static inline __m256i pack_epi16_to_epu8_avx512(__m512i v) {
-    const __m256i lo = _mm512_castsi512_si256(v);
-    const __m256i hi = _mm512_extracti64x4_epi64(v, 1);
-    return _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), _MM_SHUFFLE(3, 1, 2, 0));
+    return _mm512_cvtusepi16_epi8(_mm512_max_epi16(v, _mm512_setzero_si512()));
 }
 
 // rfilter 0=simple 1=bilinear 2=cubic
@@ -360,6 +358,10 @@ void svt_mcd_simd_reduce_row_u16_avx512(const uint16_t* src, uint32_t sstride, u
 void svt_mcd_simd_pel_refine_u8_avx512(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                                        uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t imax = (int32_t)maxval;
+    if (maxval < 255u) {
+        svt_mcd_simd_pel_refine_u8_c(src, sstride, tw, th, dst, dstride, maxval, mode);
+        return;
+    }
 
     switch (mode) {
     case MCD_PEL_BILIN_H:

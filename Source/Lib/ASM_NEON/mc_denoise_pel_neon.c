@@ -297,6 +297,10 @@ void svt_mcd_simd_reduce_row_u16_neon(const uint16_t* src, uint32_t sstride, uin
 void svt_mcd_simd_pel_refine_u8_neon(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst,
                                      uint32_t dstride, uint32_t maxval, int32_t mode) {
     const int32_t imax = (int32_t)maxval;
+    if (maxval < 255u) {
+        svt_mcd_simd_pel_refine_u8_c(src, sstride, tw, th, dst, dstride, maxval, mode);
+        return;
+    }
 
     switch (mode) {
     case MCD_PEL_BILIN_H:
