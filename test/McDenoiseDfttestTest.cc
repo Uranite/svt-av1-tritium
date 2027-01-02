@@ -433,6 +433,14 @@ TEST(McDenoiseDfttestTest,
          "AVX512"},
     };
     const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
+#elif defined(ARCH_AARCH64)
+    const Tier tiers[] = {
+        {EB_CPU_FLAGS_NEON, "NEON"},
+        {EB_CPU_FLAGS_NEON | EB_CPU_FLAGS_NEON_DOTPROD |
+             EB_CPU_FLAGS_NEON_I8MM | EB_CPU_FLAGS_SVE,
+         "SVE"},
+    };
+    const EbCpuFlags hw_flags = svt_aom_get_cpu_flags_to_use();
 #else
     const Tier tiers[] = {{0, "C"}};
     const EbCpuFlags hw_flags = 0;

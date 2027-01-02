@@ -718,7 +718,9 @@ void svt_aom_setup_common_rtcd_internal(EbCpuFlags flags) {
     SET_NEON_SVE(
         svt_mcd_simd_dfttest_plane_with_ctx, svt_mcd_simd_dfttest_plane_with_ctx_c,
         svt_mcd_simd_dfttest_plane_with_ctx_neon, svt_mcd_simd_dfttest_plane_with_ctx_sve);
-    SET_ONLY_C(svt_mcd_simd_dfttest_stream_band, svt_mcd_simd_dfttest_stream_band_c);
+    SET_NEON_SVE(
+        svt_mcd_simd_dfttest_stream_band, svt_mcd_simd_dfttest_stream_band_c,
+        svt_mcd_simd_dfttest_stream_band_neon, svt_mcd_simd_dfttest_stream_band_sve);
     SET_NEON_SVE(svt_mcd_simd_cas_row_u8, svt_mcd_simd_cas_row_u8_c, svt_mcd_simd_cas_row_u8_neon, svt_mcd_simd_cas_row_u8_sve);
     SET_NEON_SVE(svt_mcd_simd_cas_row_u16, svt_mcd_simd_cas_row_u16_c, svt_mcd_simd_cas_row_u16_neon, svt_mcd_simd_cas_row_u16_sve);
     SET_NEON_SVE(

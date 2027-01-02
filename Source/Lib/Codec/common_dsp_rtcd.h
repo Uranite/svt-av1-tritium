@@ -2074,6 +2074,8 @@ void svt_av1_inv_txfm2d_add_64x32_neon(const int32_t *input, uint16_t *output_r,
 
 SVT_MCD_DECL_FULL_TIER(neon)
 SVT_MCD_DECL_FULL_TIER(sve)
+int svt_mcd_simd_dfttest_stream_band_neon(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
+int svt_mcd_simd_dfttest_stream_band_sve(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst, uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut, struct McdDftScratch* sc);
 uint64_t svt_mcd_simd_sad_u8u8_neon_dotprod(const uint8_t* a, int32_t sa, const uint8_t* b, int32_t sb, uint32_t w, uint32_t h, uint64_t bound);
 void svt_mcd_simd_reduce_row_u8_neon_dotprod(const uint8_t* src, uint32_t sstride, uint32_t src_w, uint32_t src_h, uint32_t y, uint32_t w2, uint32_t h2, int32_t rfilter, uint8_t* dst, uint8_t* tmp);
 void svt_mcd_simd_pel_refine_u8_neon_i8mm(const uint8_t* src, uint32_t sstride, uint32_t tw, uint32_t th, uint8_t* dst, uint32_t dstride, uint32_t maxval, int32_t mode);

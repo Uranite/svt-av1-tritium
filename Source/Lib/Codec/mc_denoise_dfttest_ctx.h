@@ -50,8 +50,6 @@ struct McdDftScratchPool;
 // vs-dfttest2 filter_type: 0 wiener, 1 hard-thresh, 2 const-mult, 3 psd-switch, 4 smooth-psd, 5 gen-wiener (f0beta in pmin_s), 6 sqrt-wiener
 struct McdDftCtx {
     // sbsize==16 inline tables, read directly by scalar/SIMD kernels
-    float    twr[8], twi[8]; // fwd twiddles e^{-2*pi*i*k/16}
-    uint8_t  brev[MCD_DFT_N];
     float    win[MCD_DFT_N2]; // analysis = synthesis window
     float    wscale; // sum of win^2 over block
     float    wfre[MCD_DFT_N2]; // DFT(win): zmean profile, real part
@@ -83,8 +81,6 @@ struct McdDftCtx {
     struct McdDftScratchPool* scratch_pool;
 };
 
-McdDftScratch* svt_mcd_dft_scratch_acquire(const struct McdDftCtx* ctx, uint32_t pdw, uint32_t ph, uint32_t w,
-                                           uint32_t h, size_t fft_floats);
 McdDftScratch* svt_mcd_dft_scratch_acquire_ring(const struct McdDftCtx* ctx, uint32_t xmap_n, uint32_t ymap_n,
                                                 size_t pad_floats, size_t acc_floats, size_t fft_floats);
 void           svt_mcd_dft_scratch_release(const struct McdDftCtx* ctx, McdDftScratch* s);

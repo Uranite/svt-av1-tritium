@@ -122,11 +122,6 @@ McdDftScratch* svt_mcd_dft_scratch_acquire_ring(const struct McdDftCtx* ctx, uin
     return mcd_dft_scratch_acquire_ring_ex(ctx, xmap_n, ymap_n, pad_floats, acc_floats, fft_floats, false);
 }
 
-McdDftScratch* svt_mcd_dft_scratch_acquire(const struct McdDftCtx* ctx, uint32_t pdw, uint32_t ph, uint32_t w,
-                                           uint32_t h, size_t fft_floats) {
-    return mcd_dft_scratch_acquire_ring_ex(ctx, pdw, ph, (size_t)pdw * ph, (size_t)w * h, fft_floats, true);
-}
-
 void svt_mcd_dft_scratch_release(const struct McdDftCtx* ctx, McdDftScratch* s) {
     if (!s) {
         return;
@@ -244,9 +239,10 @@ static double dft_interp_sloc_sqrt(double f, const float* freqs, const float* va
     return vals[count - 1] > 0.0f ? sqrt((double)vals[count - 1]) : 0.0;
 }
 
-static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
+static void mcd_fft16(const float twr[8], const float twi[8], const uint8_t brev[MCD_DFT_N], float* re, float* im,
+                      int inverse) {
     for (uint32_t i = 0; i < MCD_DFT_N; i++) {
-        const uint32_t j = c->brev[i];
+        const uint32_t j = brev[i];
         if (j > i) {
             float t = re[i];
             re[i]   = re[j];
@@ -261,8 +257,8 @@ static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
         const uint32_t tstep = MCD_DFT_N / len;
         for (uint32_t ib = 0; ib < MCD_DFT_N; ib += len) {
             for (uint32_t j = 0; j < half; j++) {
-                const float wr    = c->twr[j * tstep];
-                const float wi    = inverse ? -c->twi[j * tstep] : c->twi[j * tstep];
+                const float wr    = twr[j * tstep];
+                const float wi    = inverse ? -twi[j * tstep] : twi[j * tstep];
                 const float ar    = re[ib + j];
                 const float ai    = im[ib + j];
                 const float br    = re[ib + j + half];
@@ -278,9 +274,10 @@ static void mcd_fft16(const McdDftCtx* c, float* re, float* im, int inverse) {
     }
 }
 
-static void mcd_fft2d_16(const McdDftCtx* c, float* re, float* im, int inverse) {
+static void mcd_fft2d_16(const float twr[8], const float twi[8], const uint8_t brev[MCD_DFT_N], float* re, float* im,
+                         int inverse) {
     for (uint32_t y = 0; y < MCD_DFT_N; y++) {
-        mcd_fft16(c, re + y * MCD_DFT_N, im + y * MCD_DFT_N, inverse);
+        mcd_fft16(twr, twi, brev, re + y * MCD_DFT_N, im + y * MCD_DFT_N, inverse);
     }
     for (uint32_t x = 0; x < MCD_DFT_N; x++) {
         float cr[MCD_DFT_N], ci[MCD_DFT_N];
@@ -288,7 +285,7 @@ static void mcd_fft2d_16(const McdDftCtx* c, float* re, float* im, int inverse) 
             cr[y] = re[y * MCD_DFT_N + x];
             ci[y] = im[y * MCD_DFT_N + x];
         }
-        mcd_fft16(c, cr, ci, inverse);
+        mcd_fft16(twr, twi, brev, cr, ci, inverse);
         for (uint32_t y = 0; y < MCD_DFT_N; y++) {
             re[y * MCD_DFT_N + x] = cr[y];
             im[y * MCD_DFT_N + x] = ci[y];
@@ -400,19 +397,6 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
         c->filter_type = cfg->ftype;
     }
 
-    for (uint32_t k = 0; k < MCD_DFT_N / 2; ++k) {
-        const double ang = -2.0 * MCD_PI * (double)k / (double)MCD_DFT_N;
-        c->twr[k]        = (float)cos(ang);
-        c->twi[k]        = (float)sin(ang);
-    }
-    for (uint32_t i = 0; i < MCD_DFT_N; ++i) {
-        uint32_t r = 0;
-        for (uint32_t b = 0; b < 4; ++b) {
-            r = (r << 1) | ((i >> b) & 1u);
-        }
-        c->brev[i] = (uint8_t)r;
-    }
-
     const int32_t n  = c->sbsize;
     const int32_t n2 = n * n;
 
@@ -508,7 +492,21 @@ int svt_mcd_dfttest_ctx_create_cfg(const McdDftCfg* cfg, McdDftCtx** out) {
     memcpy(wfre_ptr, win_ptr, (size_t)n2 * sizeof(float));
     memset(wfim_ptr, 0, (size_t)n2 * sizeof(float));
     if (n == MCD_DFT_N) {
-        mcd_fft2d_16(c, wfre_ptr, wfim_ptr, 0);
+        float   twr[8], twi[8];
+        uint8_t brev[MCD_DFT_N];
+        for (uint32_t k = 0; k < MCD_DFT_N / 2; ++k) {
+            const double ang = -2.0 * MCD_PI * (double)k / (double)MCD_DFT_N;
+            twr[k]           = (float)cos(ang);
+            twi[k]           = (float)sin(ang);
+        }
+        for (uint32_t i = 0; i < MCD_DFT_N; ++i) {
+            uint32_t r = 0;
+            for (uint32_t b = 0; b < 4; ++b) {
+                r = (r << 1) | ((i >> b) & 1u);
+            }
+            brev[i] = (uint8_t)r;
+        }
+        mcd_fft2d_16(twr, twi, brev, wfre_ptr, wfim_ptr, 0);
     } else {
         mcd_dft2d_gen(c, wfre_ptr, wfim_ptr, n, 0);
     }
