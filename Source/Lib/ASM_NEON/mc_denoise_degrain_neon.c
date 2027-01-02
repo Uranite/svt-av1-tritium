@@ -330,3 +330,207 @@ void svt_mcd_simd_to_pixels_u16_neon(uint16_t* dst, const uint32_t* acc, const u
         dst[x] = (uint16_t)v;
     }
 }
+
+void svt_mcd_simd_degrain_ov_u8_neon(uint16_t* dst, int32_t dst_stride, const uint8_t* src, int32_t src_stride,
+                                     const uint8_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                     uint16_t wsrc, const uint16_t* wrefs, const int16_t* win, int32_t win_stride,
+                                     uint32_t bw, uint32_t bh) {
+    const uint16x8_t v128  = vdupq_n_u16(128);
+    const uint16x8_t vwsrc = vdupq_n_u16(wsrc);
+    for (uint32_t y = 0; y < bh; ++y) {
+        uint16_t*      drow = dst + (ptrdiff_t)y * dst_stride;
+        const uint8_t* srow = src + (ptrdiff_t)y * src_stride;
+        const int16_t* wrow = win + (ptrdiff_t)y * win_stride;
+        uint32_t       x    = 0;
+        for (; x + 8u <= bw; x += 8u) {
+            uint16x8_t sum = vmlaq_u16(v128, vmovl_u8(vld1_u8(srow + x)), vwsrc);
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                if (!wrefs[r]) {
+                    continue;
+                }
+                const uint8_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r] + x;
+                sum                 = vmlaq_n_u16(sum, vmovl_u8(vld1_u8(rptr)), wrefs[r]);
+            }
+            const uint16x8_t pix = vshrq_n_u16(sum, 8);
+            const uint16x8_t w   = vreinterpretq_u16_s16(vld1q_s16(wrow + x));
+            const uint32x4_t lo  = vshrq_n_u32(vmull_u16(vget_low_u16(pix), vget_low_u16(w)), 6);
+            const uint32x4_t hi  = vshrq_n_u32(vmull_u16(vget_high_u16(pix), vget_high_u16(w)), 6);
+            const uint16x8_t add = vcombine_u16(vmovn_u32(lo), vmovn_u32(hi));
+            vst1q_u16(drow + x, vaddq_u16(vld1q_u16(drow + x), add));
+        }
+        for (; x < bw; ++x) {
+            uint16_t sum = (uint16_t)(128u + (uint16_t)srow[x] * wsrc);
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                if (wrefs[r]) {
+                    sum = (uint16_t)(sum + (uint16_t)refs[r][(ptrdiff_t)y * ref_strides[r] + x] * wrefs[r]);
+                }
+            }
+            const uint32_t pix = (uint32_t)(sum >> 8);
+            drow[x]            = (uint16_t)(drow[x] + (uint16_t)((pix * (uint32_t)(uint16_t)wrow[x]) >> 6));
+        }
+    }
+}
+
+void svt_mcd_simd_degrain_ov_u16_neon(uint32_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
+                                      const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
+                                      uint16_t wsrc, const uint16_t* wrefs, const int16_t* win, int32_t win_stride,
+                                      uint32_t bw, uint32_t bh) {
+    const uint32x4_t v128  = vdupq_n_u32(128);
+    const uint32x4_t vwsrc = vdupq_n_u32(wsrc);
+    for (uint32_t y = 0; y < bh; ++y) {
+        uint32_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+        const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+        const int16_t*  wrow = win + (ptrdiff_t)y * win_stride;
+        uint32_t        x    = 0;
+        for (; x + 4u <= bw; x += 4u) {
+            uint32x4_t sum = vmlaq_u32(v128, vmovl_u16(vld1_u16(srow + x)), vwsrc);
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                if (!wrefs[r]) {
+                    continue;
+                }
+                const uint16_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r] + x;
+                sum                  = vmlaq_n_u32(sum, vmovl_u16(vld1_u16(rptr)), (uint32_t)wrefs[r]);
+            }
+            const uint32x4_t pix = vshrq_n_u32(sum, 8);
+            const uint32x4_t w   = vmovl_u16(vreinterpret_u16_s16(vld1_s16(wrow + x)));
+            const uint32x4_t add = vshrq_n_u32(vmulq_u32(pix, w), 6);
+            vst1q_u32(drow + x, vaddq_u32(vld1q_u32(drow + x), add));
+        }
+        for (; x < bw; ++x) {
+            uint32_t sum = 128u + (uint32_t)srow[x] * wsrc;
+            for (uint32_t r = 0; r < n_refs; ++r) {
+                if (wrefs[r]) {
+                    sum += (uint32_t)refs[r][(ptrdiff_t)y * ref_strides[r] + x] * wrefs[r];
+                }
+            }
+            const uint32_t pix = sum >> 8;
+            drow[x] += (pix * (uint32_t)(uint16_t)wrow[x]) >> 6;
+        }
+    }
+}
+
+void svt_mcd_simd_r2_accum_u8_cell4_neon(const uint8_t* a, uint32_t sa_stride, const uint8_t* b, uint32_t sb_stride,
+                                         uint32_t cw, uint32_t ch, uint64_t* out_sa, uint64_t* out_sb,
+                                         uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2) {
+    uint64x2_t   acc_sa = vdupq_n_u64(0), acc_sb = vdupq_n_u64(0);
+    uint64x2_t   acc_sa2 = vdupq_n_u64(0), acc_sb2 = vdupq_n_u64(0), acc_sd2 = vdupq_n_u64(0);
+    uint64_t     t_sa = 0u, t_sb = 0u, t_sa2 = 0u, t_sb2 = 0u, t_sd2 = 0u;
+    const size_t ra_step = (size_t)sa_stride << 2u;
+    const size_t rb_step = (size_t)sb_stride << 2u;
+    for (uint32_t cy = 0u; cy < ch; ++cy) {
+        const uint8_t* ra = a;
+        const uint8_t* rb = b;
+        uint32_t       cx = 0u;
+        for (; cx + 2u <= cw; cx += 2u) {
+            uint16x8_t sa16 = vdupq_n_u16(0), sb16 = vdupq_n_u16(0);
+            for (uint32_t sy = 0u; sy < 4u; ++sy) {
+                sa16 = vaddw_u8(sa16, vld1_u8(ra + (size_t)sy * sa_stride));
+                sb16 = vaddw_u8(sb16, vld1_u8(rb + (size_t)sy * sb_stride));
+            }
+            const uint32x2_t va  = vdup_n_u32(0);
+            const uint32_t   a0  = vaddlv_u16(vget_low_u16(sa16));
+            const uint32_t   a1  = vaddlv_u16(vget_high_u16(sa16));
+            const uint32_t   b0  = vaddlv_u16(vget_low_u16(sb16));
+            const uint32_t   b1  = vaddlv_u16(vget_high_u16(sb16));
+            const uint32x2_t va2 = vset_lane_u32(a1, vset_lane_u32(a0, va, 0), 1);
+            const uint32x2_t vb2 = vset_lane_u32(b1, vset_lane_u32(b0, va, 0), 1);
+            const uint32x2_t ad  = vabd_u32(va2, vb2);
+            acc_sa               = vaddq_u64(acc_sa, vmovl_u32(va2));
+            acc_sb               = vaddq_u64(acc_sb, vmovl_u32(vb2));
+            acc_sa2              = vmlal_u32(acc_sa2, va2, va2);
+            acc_sb2              = vmlal_u32(acc_sb2, vb2, vb2);
+            acc_sd2              = vmlal_u32(acc_sd2, ad, ad);
+            ra += 8u;
+            rb += 8u;
+        }
+        for (; cx < cw; ++cx) {
+            uint32_t va = 0u, vb = 0u;
+            for (uint32_t sy = 0u; sy < 4u; ++sy) {
+                const uint8_t* pa = ra + (size_t)sy * sa_stride;
+                const uint8_t* pb = rb + (size_t)sy * sb_stride;
+                va += (uint32_t)pa[0] + pa[1] + pa[2] + pa[3];
+                vb += (uint32_t)pb[0] + pb[1] + pb[2] + pb[3];
+            }
+            const int64_t d = (int64_t)va - (int64_t)vb;
+            t_sa += va;
+            t_sb += vb;
+            t_sa2 += (uint64_t)va * va;
+            t_sb2 += (uint64_t)vb * vb;
+            t_sd2 += (uint64_t)(d * d);
+            ra += 4u;
+            rb += 4u;
+        }
+        a += ra_step;
+        b += rb_step;
+    }
+    *out_sa  = t_sa + vaddvq_u64(acc_sa);
+    *out_sb  = t_sb + vaddvq_u64(acc_sb);
+    *out_sa2 = t_sa2 + vaddvq_u64(acc_sa2);
+    *out_sb2 = t_sb2 + vaddvq_u64(acc_sb2);
+    *out_sd2 = t_sd2 + vaddvq_u64(acc_sd2);
+}
+
+void svt_mcd_simd_r2_accum_u16_cell4_neon(const uint16_t* a, uint32_t sa_stride, const uint16_t* b, uint32_t sb_stride,
+                                          uint32_t cw, uint32_t ch, uint32_t pmax, uint64_t* out_sa, uint64_t* out_sb,
+                                          uint64_t* out_sa2, uint64_t* out_sb2, uint64_t* out_sd2) {
+    const uint16x8_t vpmax = vdupq_n_u16((uint16_t)(pmax > 65535u ? 65535u : pmax));
+    uint64x2_t       acc_sa = vdupq_n_u64(0), acc_sb = vdupq_n_u64(0);
+    uint64x2_t       acc_sa2 = vdupq_n_u64(0), acc_sb2 = vdupq_n_u64(0), acc_sd2 = vdupq_n_u64(0);
+    uint64_t         t_sa = 0u, t_sb = 0u, t_sa2 = 0u, t_sb2 = 0u, t_sd2 = 0u;
+    const size_t     ra_step = (size_t)sa_stride << 2u;
+    const size_t     rb_step = (size_t)sb_stride << 2u;
+    for (uint32_t cy = 0u; cy < ch; ++cy) {
+        const uint16_t* ra = a;
+        const uint16_t* rb = b;
+        uint32_t        cx = 0u;
+        for (; cx + 2u <= cw; cx += 2u) {
+            uint32x4_t sal = vdupq_n_u32(0), sah = vdupq_n_u32(0);
+            uint32x4_t sbl = vdupq_n_u32(0), sbh = vdupq_n_u32(0);
+            for (uint32_t sy = 0u; sy < 4u; ++sy) {
+                const uint16x8_t pa = vminq_u16(vld1q_u16(ra + (size_t)sy * sa_stride), vpmax);
+                const uint16x8_t pb = vminq_u16(vld1q_u16(rb + (size_t)sy * sb_stride), vpmax);
+                sal                 = vaddw_u16(sal, vget_low_u16(pa));
+                sah                 = vaddw_u16(sah, vget_high_u16(pa));
+                sbl                 = vaddw_u16(sbl, vget_low_u16(pb));
+                sbh                 = vaddw_u16(sbh, vget_high_u16(pb));
+            }
+            const uint32x2_t z   = vdup_n_u32(0);
+            const uint32x2_t va2 = vset_lane_u32(vaddvq_u32(sah), vset_lane_u32(vaddvq_u32(sal), z, 0), 1);
+            const uint32x2_t vb2 = vset_lane_u32(vaddvq_u32(sbh), vset_lane_u32(vaddvq_u32(sbl), z, 0), 1);
+            const uint32x2_t ad  = vabd_u32(va2, vb2);
+            acc_sa               = vaddq_u64(acc_sa, vmovl_u32(va2));
+            acc_sb               = vaddq_u64(acc_sb, vmovl_u32(vb2));
+            acc_sa2              = vmlal_u32(acc_sa2, va2, va2);
+            acc_sb2              = vmlal_u32(acc_sb2, vb2, vb2);
+            acc_sd2              = vmlal_u32(acc_sd2, ad, ad);
+            ra += 8u;
+            rb += 8u;
+        }
+        for (; cx < cw; ++cx) {
+            uint32_t va = 0u, vb = 0u;
+            for (uint32_t sy = 0u; sy < 4u; ++sy) {
+                const uint16_t* pa = ra + (size_t)sy * sa_stride;
+                const uint16_t* pb = rb + (size_t)sy * sb_stride;
+                for (uint32_t sx = 0u; sx < 4u; ++sx) {
+                    va += pa[sx] <= pmax ? pa[sx] : pmax;
+                    vb += pb[sx] <= pmax ? pb[sx] : pmax;
+                }
+            }
+            const int64_t d = (int64_t)va - (int64_t)vb;
+            t_sa += va;
+            t_sb += vb;
+            t_sa2 += (uint64_t)va * va;
+            t_sb2 += (uint64_t)vb * vb;
+            t_sd2 += (uint64_t)(d * d);
+            ra += 4u;
+            rb += 4u;
+        }
+        a += ra_step;
+        b += rb_step;
+    }
+    *out_sa  = t_sa + vaddvq_u64(acc_sa);
+    *out_sb  = t_sb + vaddvq_u64(acc_sb);
+    *out_sa2 = t_sa2 + vaddvq_u64(acc_sa2);
+    *out_sb2 = t_sb2 + vaddvq_u64(acc_sb2);
+    *out_sd2 = t_sd2 + vaddvq_u64(acc_sd2);
+}

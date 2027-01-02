@@ -831,4 +831,101 @@ TEST(McDenoiseDegrainTest, HonorsDegrainThscdDirectlyAndValidatesInputs) {
     svt_mcd_me_result_free(&res);
 }
 
+TEST(McDenoiseDegrainTest, EdgeWeightsAndTr4OverlapMatchScalarAcrossTiers) {
+    RtcdGuard guard;
+    const EbCpuFlags hw = mcd_test_hw_cpu_flags();
+    const EbCpuFlags tiers[] = {
+#if defined(ARCH_X86_64)
+        EB_CPU_FLAGS_SSE2,
+        EB_CPU_FLAGS_SSE4_1,
+        EB_CPU_FLAGS_AVX2,
+#elif defined(ARCH_AARCH64)
+        EB_CPU_FLAGS_NEON,
+#endif
+    };
+
+    const uint32_t bw = 20u, bh = 8u;
+    uint32_t seed = 0xdeadbeefu;
+
+    // 1. degrain_blk_u16 with edge weights (w >= 32768 and sum_w > 512)
+    {
+        std::vector<uint16_t> src((size_t)bw * bh), r0((size_t)bw * bh), r1((size_t)bw * bh);
+        for (size_t i = 0; i < src.size(); ++i) {
+            src[i] = (uint16_t)(lcg_next(seed) & 0x3FFu);
+            r0[i]  = (uint16_t)(lcg_next(seed) & 0x3FFu);
+            r1[i]  = (uint16_t)(lcg_next(seed) & 0x3FFu);
+        }
+        const uint16_t* refs[2] = {r0.data(), r1.data()};
+        const int32_t rstrides[2] = {(int32_t)bw, (int32_t)bw};
+        const uint16_t wrefs_cases[2][2] = {{32768u, 0u}, {300u, 300u}};
+        const uint16_t wsrc_cases[2] = {0u, 200u};
+        std::vector<uint16_t> ref_out((size_t)bw * bh), got_out((size_t)bw * bh);
+        for (int c = 0; c < 2; ++c) {
+            svt_aom_setup_common_rtcd_internal(0u);
+            svt_mcd_simd_degrain_blk_u16(ref_out.data(), (int32_t)bw, src.data(),
+                                         (int32_t)bw, refs, rstrides, 2u,
+                                         wsrc_cases[c], wrefs_cases[c], bw, bh);
+            for (EbCpuFlags fl : tiers) {
+                if ((hw & fl) != fl) continue;
+                svt_aom_setup_common_rtcd_internal(fl);
+                svt_mcd_simd_degrain_blk_u16(got_out.data(), (int32_t)bw, src.data(),
+                                             (int32_t)bw, refs, rstrides, 2u,
+                                             wsrc_cases[c], wrefs_cases[c], bw, bh);
+                EXPECT_EQ(ref_out, got_out) << "case=" << c;
+            }
+        }
+    }
+
+    // 2. degrain_ov_u8 / degrain_ov_u16 with tr=4 (n_refs=8 > 6)
+    {
+        const uint32_t n_refs = 8u;
+        std::vector<uint8_t> s8((size_t)bw * bh);
+        std::vector<uint16_t> s16((size_t)bw * bh);
+        std::vector<std::vector<uint8_t>> r8(n_refs, std::vector<uint8_t>((size_t)bw * bh));
+        std::vector<std::vector<uint16_t>> r16(n_refs, std::vector<uint16_t>((size_t)bw * bh));
+        const uint8_t* rp8[8];
+        const uint16_t* rp16[8];
+        int32_t rs[8];
+        uint16_t wr[8];
+        for (uint32_t r = 0; r < n_refs; ++r) {
+            rp8[r] = r8[r].data();
+            rp16[r] = r16[r].data();
+            rs[r] = (int32_t)bw;
+            wr[r] = (uint16_t)(16u + r * 3u);
+            for (size_t i = 0; i < (size_t)bw * bh; ++i) {
+                r8[r][i] = (uint8_t)(lcg_next(seed) & 0xFFu);
+                r16[r][i] = (uint16_t)(lcg_next(seed) & 0x3FFu);
+            }
+        }
+        std::vector<int16_t> win((size_t)bw * bh);
+        for (size_t i = 0; i < win.size(); ++i) {
+            win[i] = (int16_t)(lcg_next(seed) % 2048u);
+        }
+        for (size_t i = 0; i < (size_t)bw * bh; ++i) {
+            s8[i] = (uint8_t)(lcg_next(seed) & 0xFFu);
+            s16[i] = (uint16_t)(lcg_next(seed) & 0x3FFu);
+        }
+        std::vector<uint16_t> d8_ref((size_t)bw * bh, 17u), d8_got((size_t)bw * bh, 17u);
+        std::vector<uint32_t> d16_ref((size_t)bw * bh, 19u), d16_got((size_t)bw * bh, 19u);
+
+        svt_aom_setup_common_rtcd_internal(0u);
+        svt_mcd_simd_degrain_ov_u8(d8_ref.data(), (int32_t)bw, s8.data(), (int32_t)bw,
+                                   rp8, rs, n_refs, 64u, wr, win.data(), (int32_t)bw, bw, bh);
+        svt_mcd_simd_degrain_ov_u16(d16_ref.data(), (int32_t)bw, s16.data(), (int32_t)bw,
+                                    rp16, rs, n_refs, 64u, wr, win.data(), (int32_t)bw, bw, bh);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            std::fill(d8_got.begin(), d8_got.end(), 17u);
+            std::fill(d16_got.begin(), d16_got.end(), 19u);
+            svt_aom_setup_common_rtcd_internal(fl);
+            svt_mcd_simd_degrain_ov_u8(d8_got.data(), (int32_t)bw, s8.data(), (int32_t)bw,
+                                       rp8, rs, n_refs, 64u, wr, win.data(), (int32_t)bw, bw, bh);
+            svt_mcd_simd_degrain_ov_u16(d16_got.data(), (int32_t)bw, s16.data(), (int32_t)bw,
+                                        rp16, rs, n_refs, 64u, wr, win.data(), (int32_t)bw, bw, bh);
+            EXPECT_EQ(d8_ref, d8_got) << "degrain_ov_u8 tr=4";
+            EXPECT_EQ(d16_ref, d16_got) << "degrain_ov_u16 tr=4";
+        }
+    }
+}
+
 }  // namespace

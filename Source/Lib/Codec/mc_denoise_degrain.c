@@ -792,8 +792,21 @@ typedef struct McdDegrainShared {
     size_t                    esz;
     size_t                    acc_esz;
     McdBufPool*               buf_pool;
-    int                       err;
+#ifdef _WIN32
+    volatile LONG             err;
+#else
+    int32_t                   err;
+#endif
 } McdDegrainShared;
+
+static inline void mcd_degrain_set_err(McdDegrainShared* sh, int err) {
+#ifdef _WIN32
+    InterlockedCompareExchange(&sh->err, (LONG)err, (LONG)MCD_SUCCESS);
+#else
+    int32_t expected = MCD_SUCCESS;
+    __atomic_compare_exchange_n(&sh->err, &expected, (int32_t)err, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+#endif
+}
 
 static inline uint32_t mcd_compact_refs(const McdDegrainShared* sh, uint32_t p, size_t bidx, uint32_t x0_l,
                                         uint32_t y0_l, uint32_t valid_w, uint32_t valid_h, uint32_t bw_p, uint32_t bh_p,
@@ -928,7 +941,7 @@ static void mcd_degrain_stripe_job(void* ctx_ptr, uint32_t start, uint32_t end, 
     if (tmp_bytes > sizeof(tmp_stack)) {
         tmp_heap = svt_mcd_buf_pool_acquire(sh->buf_pool, tmp_bytes);
         if (!tmp_heap) {
-            sh->err = MCD_ERR_NOMEM;
+            mcd_degrain_set_err(sh, MCD_ERR_NOMEM);
             return;
         }
         tmp_blk = tmp_heap;
@@ -950,7 +963,7 @@ static void mcd_degrain_stripe_job(void* ctx_ptr, uint32_t start, uint32_t end, 
                 svt_mcd_buf_pool_release(sh->buf_pool, pack_buf);
                 pack_buf = (uint16_t*)svt_mcd_buf_pool_acquire(sh->buf_pool, need_pack);
                 if (!pack_buf) {
-                    sh->err = MCD_ERR_NOMEM;
+                    mcd_degrain_set_err(sh, MCD_ERR_NOMEM);
                     break;
                 }
                 pack_cap = need_pack;
@@ -1099,7 +1112,7 @@ static void mcd_degrain_stripe_job(void* ctx_ptr, uint32_t start, uint32_t end, 
                 svt_mcd_buf_pool_release(sh->buf_pool, strip);
                 strip = svt_mcd_buf_pool_acquire(sh->buf_pool, need_strip);
                 if (!strip) {
-                    sh->err = MCD_ERR_NOMEM;
+                    mcd_degrain_set_err(sh, MCD_ERR_NOMEM);
                     break;
                 }
                 strip_cap = need_strip;
@@ -1570,8 +1583,14 @@ static int mcd_degrain_frame_cfg_impl(const McdFrame* center, const McdFrame* co
         } else {
             mcd_degrain_stripe_job(&sh, 0u, n_stripes, 0u);
         }
-        if (sh.err != MCD_SUCCESS) {
-            ret = sh.err;
+        const int sh_err =
+#ifdef _WIN32
+            (int)InterlockedCompareExchange(&sh.err, 0, 0);
+#else
+            __atomic_load_n(&sh.err, __ATOMIC_ACQUIRE);
+#endif
+        if (sh_err != MCD_SUCCESS) {
+            ret = sh_err;
             goto cleanup;
         }
     }

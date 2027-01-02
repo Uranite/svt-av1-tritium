@@ -542,6 +542,18 @@ void svt_mcd_simd_degrain_blk_u8_avx2(uint8_t* dst, int32_t dst_stride, const ui
     }
 }
 
+static inline __m128i pack_trunc_u16_256(__m256i v) {
+    const __m128i sh = _mm_setr_epi8(0, 1, 4, 5, 8, 9, 12, 13, -1, -1, -1, -1, -1, -1, -1, -1);
+    const __m128i lo = _mm_shuffle_epi8(_mm256_castsi256_si128(v), sh);
+    const __m128i hi = _mm_shuffle_epi8(_mm256_extracti128_si256(v, 1), sh);
+    return _mm_unpacklo_epi64(lo, hi);
+}
+
+static inline __m128i pack_trunc_u16_128(__m128i v) {
+    const __m128i sh = _mm_setr_epi8(0, 1, 4, 5, 8, 9, 12, 13, -1, -1, -1, -1, -1, -1, -1, -1);
+    return _mm_shuffle_epi8(v, sh);
+}
+
 void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const uint16_t* src, int32_t src_stride,
                                        const uint16_t* const* refs, const int32_t* ref_strides, uint32_t n_refs,
                                        uint16_t wsrc, const uint16_t* wrefs, uint32_t bw, uint32_t bh) {
@@ -676,7 +688,7 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
                 __m256i       sum = _mm256_add_epi32(v128, _mm256_mullo_epi32(sv, vwsrc));
                 sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(rv, vw0));
                 sum               = _mm256_srli_epi32(sum, 8);
-                const __m128i pk  = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                const __m128i pk  = pack_trunc_u16_256(sum);
                 _mm_storel_epi64((__m128i*)(void*)drow, pk);
                 _mm_storel_epi64((__m128i*)(void*)(drow + dst_stride), _mm_unpackhi_epi64(pk, pk));
             }
@@ -693,7 +705,7 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
                     __m256i       sum = _mm256_add_epi32(v128, _mm256_mullo_epi32(sv, vwsrc));
                     sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(rv, vw0));
                     sum               = _mm256_srli_epi32(sum, 8);
-                    const __m128i pk  = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                    const __m128i pk  = pack_trunc_u16_256(sum);
                     _mm_storeu_si128((__m128i*)(void*)(drow + x), pk);
                 }
             }
@@ -726,7 +738,7 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
                 sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(av, vw0));
                 sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(bv, vw1));
                 sum               = _mm256_srli_epi32(sum, 8);
-                const __m128i pk  = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                const __m128i pk  = pack_trunc_u16_256(sum);
                 _mm_storel_epi64((__m128i*)(void*)drow, pk);
                 _mm_storel_epi64((__m128i*)(void*)(drow + dst_stride), _mm_unpackhi_epi64(pk, pk));
             }
@@ -746,7 +758,7 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
                     sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(av, vw0));
                     sum               = _mm256_add_epi32(sum, _mm256_mullo_epi32(bv, vw1));
                     sum               = _mm256_srli_epi32(sum, 8);
-                    const __m128i pk  = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+                    const __m128i pk  = pack_trunc_u16_256(sum);
                     _mm_storeu_si128((__m128i*)(void*)(drow + x), pk);
                 }
             }
@@ -772,7 +784,7 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
                 sum                  = _mm256_add_epi32(sum, _mm256_mullo_epi32(rv, vw));
             }
             sum        = _mm256_srli_epi32(sum, 8);
-            __m128i pk = _mm_packus_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+            __m128i pk = pack_trunc_u16_256(sum);
             _mm_storeu_si128((__m128i*)(void*)(drow + x), pk);
         }
         for (; x + 4u <= bw; x += 4u) {
@@ -788,7 +800,7 @@ void svt_mcd_simd_degrain_blk_u16_avx2(uint16_t* dst, int32_t dst_stride, const 
                 sum                  = _mm_add_epi32(sum, _mm_mullo_epi32(rv, vw));
             }
             sum = _mm_srli_epi32(sum, 8);
-            _mm_storel_epi64((__m128i*)(void*)(drow + x), _mm_packus_epi32(sum, sum));
+            _mm_storel_epi64((__m128i*)(void*)(drow + x), pack_trunc_u16_128(sum));
         }
         for (; x < bw; ++x) {
             uint32_t sum = 128u + (uint32_t)srow[x] * wsrc;
@@ -1243,8 +1255,60 @@ void svt_mcd_simd_degrain_ov_u8_avx2(uint16_t* dst, int32_t dst_stride, const ui
             return;
         }
     }
-    svt_mcd_simd_degrain_ov_u8_c(
-        dst, dst_stride, src, src_stride, refs, ref_strides, n_refs, wsrc, wrefs, win, win_stride, bw, bh);
+    {
+        const __m256i v128_256 = _mm256_set1_epi16(128);
+        const __m256i vwsrc256 = _mm256_set1_epi16((int16_t)wsrc);
+        const __m128i v128_128 = _mm_set1_epi16(128);
+        const __m128i vwsrc128 = _mm_set1_epi16((int16_t)wsrc);
+        for (uint32_t y = 0; y < bh; ++y) {
+            uint16_t*      drow = dst + (ptrdiff_t)y * dst_stride;
+            const uint8_t* srow = src + (ptrdiff_t)y * src_stride;
+            const int16_t* wrow = win + (ptrdiff_t)y * win_stride;
+            uint32_t       x    = 0;
+            for (; x + 16u <= bw; x += 16u) {
+                __m256i sv  = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)(srow + x)));
+                __m256i sum = _mm256_add_epi16(v128_256, _mm256_mullo_epi16(sv, vwsrc256));
+                for (uint32_t r = 0; r < n_refs; ++r) {
+                    if (!wrefs[r]) {
+                        continue;
+                    }
+                    const uint8_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r] + x;
+                    __m256i        rv   = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)(const void*)rptr));
+                    sum = _mm256_add_epi16(sum, _mm256_mullo_epi16(rv, _mm256_set1_epi16((int16_t)wrefs[r])));
+                }
+                const __m256i pix = _mm256_slli_epi16(_mm256_srli_epi16(sum, 8), 8);
+                const __m256i w   = _mm256_slli_epi16(_mm256_loadu_si256((const __m256i*)(const void*)(wrow + x)), 2);
+                const __m256i d   = _mm256_loadu_si256((const __m256i*)(const void*)(drow + x));
+                _mm256_storeu_si256((__m256i*)(void*)(drow + x), _mm256_add_epi16(d, _mm256_mulhi_epu16(pix, w)));
+            }
+            for (; x + 8u <= bw; x += 8u) {
+                __m128i sv  = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i*)(const void*)(srow + x)));
+                __m128i sum = _mm_add_epi16(v128_128, _mm_mullo_epi16(sv, vwsrc128));
+                for (uint32_t r = 0; r < n_refs; ++r) {
+                    if (!wrefs[r]) {
+                        continue;
+                    }
+                    const uint8_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r] + x;
+                    __m128i        rv   = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i*)(const void*)rptr));
+                    sum = _mm_add_epi16(sum, _mm_mullo_epi16(rv, _mm_set1_epi16((int16_t)wrefs[r])));
+                }
+                const __m128i pix = _mm_slli_epi16(_mm_srli_epi16(sum, 8), 8);
+                const __m128i w   = _mm_slli_epi16(_mm_loadu_si128((const __m128i*)(const void*)(wrow + x)), 2);
+                const __m128i d   = _mm_loadu_si128((const __m128i*)(const void*)(drow + x));
+                _mm_storeu_si128((__m128i*)(void*)(drow + x), _mm_add_epi16(d, _mm_mulhi_epu16(pix, w)));
+            }
+            for (; x < bw; ++x) {
+                uint16_t sum = (uint16_t)(128u + (uint16_t)srow[x] * wsrc);
+                for (uint32_t r = 0; r < n_refs; ++r) {
+                    if (wrefs[r]) {
+                        sum = (uint16_t)(sum + (uint16_t)refs[r][(ptrdiff_t)y * ref_strides[r] + x] * wrefs[r]);
+                    }
+                }
+                const uint32_t pix = (uint32_t)(sum >> 8);
+                drow[x]            = (uint16_t)(drow[x] + (uint16_t)((pix * (uint32_t)(uint16_t)wrow[x]) >> 6));
+            }
+        }
+    }
 }
 
 static inline bool mcd_degrain_ov_u16_1ref_madd(uint32_t* dst, int32_t dst_stride, const uint16_t* src,
@@ -1492,8 +1556,62 @@ void svt_mcd_simd_degrain_ov_u16_avx2(uint32_t* dst, int32_t dst_stride, const u
             }
         }
     }
-    svt_mcd_simd_degrain_ov_u16_c(
-        dst, dst_stride, src, src_stride, refs, ref_strides, n_refs, wsrc, wrefs, win, win_stride, bw, bh);
+    {
+        const __m256i v128_32  = _mm256_set1_epi32(128);
+        const __m256i vwsrc_32 = _mm256_set1_epi32((int32_t)wsrc);
+        const __m128i v128_128 = _mm_set1_epi32(128);
+        const __m128i vwsrc128 = _mm_set1_epi32((int32_t)wsrc);
+        for (uint32_t y = 0; y < bh; ++y) {
+            uint32_t*       drow = dst + (ptrdiff_t)y * dst_stride;
+            const uint16_t* srow = src + (ptrdiff_t)y * src_stride;
+            const int16_t*  wrow = win + (ptrdiff_t)y * win_stride;
+            uint32_t        x    = 0;
+            for (; x + 8u <= bw; x += 8u) {
+                __m256i sv  = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(srow + x)));
+                __m256i sum = _mm256_add_epi32(v128_32, _mm256_mullo_epi32(sv, vwsrc_32));
+                for (uint32_t r = 0; r < n_refs; ++r) {
+                    if (!wrefs[r]) {
+                        continue;
+                    }
+                    const uint16_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r] + x;
+                    __m256i         rv   = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)rptr));
+                    sum = _mm256_add_epi32(sum, _mm256_mullo_epi32(rv, _mm256_set1_epi32((int32_t)wrefs[r])));
+                }
+                const __m256i pix = _mm256_srli_epi32(sum, 8);
+                const __m256i w   = _mm256_cvtepu16_epi32(_mm_loadu_si128((const __m128i*)(const void*)(wrow + x)));
+                const __m256i d   = _mm256_loadu_si256((const __m256i*)(const void*)(drow + x));
+                _mm256_storeu_si256((__m256i*)(void*)(drow + x),
+                                    _mm256_add_epi32(d, _mm256_srli_epi32(_mm256_mullo_epi32(pix, w), 6)));
+            }
+            for (; x + 4u <= bw; x += 4u) {
+                __m128i sv  = _mm_cvtepu16_epi32(_mm_loadl_epi64((const __m128i*)(const void*)(srow + x)));
+                __m128i sum = _mm_add_epi32(v128_128, _mm_mullo_epi32(sv, vwsrc128));
+                for (uint32_t r = 0; r < n_refs; ++r) {
+                    if (!wrefs[r]) {
+                        continue;
+                    }
+                    const uint16_t* rptr = refs[r] + (ptrdiff_t)y * ref_strides[r] + x;
+                    __m128i         rv   = _mm_cvtepu16_epi32(_mm_loadl_epi64((const __m128i*)(const void*)rptr));
+                    sum = _mm_add_epi32(sum, _mm_mullo_epi32(rv, _mm_set1_epi32((int32_t)wrefs[r])));
+                }
+                const __m128i pix = _mm_srli_epi32(sum, 8);
+                const __m128i w   = _mm_cvtepu16_epi32(_mm_loadl_epi64((const __m128i*)(const void*)(wrow + x)));
+                const __m128i d   = _mm_loadu_si128((const __m128i*)(const void*)(drow + x));
+                _mm_storeu_si128((__m128i*)(void*)(drow + x),
+                                 _mm_add_epi32(d, _mm_srli_epi32(_mm_mullo_epi32(pix, w), 6)));
+            }
+            for (; x < bw; ++x) {
+                uint32_t sum = 128u + (uint32_t)srow[x] * wsrc;
+                for (uint32_t r = 0; r < n_refs; ++r) {
+                    if (wrefs[r]) {
+                        sum += (uint32_t)refs[r][(ptrdiff_t)y * ref_strides[r] + x] * wrefs[r];
+                    }
+                }
+                const uint32_t pix = sum >> 8;
+                drow[x] += (pix * (uint32_t)(uint16_t)wrow[x]) >> 6;
+            }
+        }
+    }
 }
 
 static inline uint64_t mcd_hsum_epi64(__m128i v) {
