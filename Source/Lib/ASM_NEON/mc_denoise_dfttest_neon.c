@@ -232,77 +232,172 @@ static void mcd_dfttest_group_r2c_neon(const struct McdDftCtx* ctx, const float*
     }
 }
 
+static inline int32_t mcd_dft_f2i_neon(float a, float oscale, uint32_t pmax) {
+    const float f = a * oscale + 0.5f;
+    if (!(f > 0.0f)) {
+        return 0;
+    }
+    const float fpmax = (float)pmax;
+    if (f >= fpmax) {
+        return (int32_t)pmax;
+    }
+    return (int32_t)f;
+}
+
+void svt_mcd_simd_dft_store_band_neon(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end,
+                                      float oscale, uint32_t pmax) {
+    const float32x4_t voscale = vdupq_n_f32(oscale);
+    const float32x4_t vhalf   = vdupq_n_f32(0.5f);
+    const float32x4_t fzero   = vdupq_n_f32(0.0f);
+    const float32x4_t fpmax   = vdupq_n_f32((float)pmax);
+    if (dst->highbd) {
+        uint16_t* d = (uint16_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint16_t*    dr = d + (size_t)y * dst->stride;
+            const float* ar = acc + (size_t)y * w;
+            uint32_t     x  = 0;
+            for (; x + 4u <= w; x += 4u) {
+                const float32x4_t f  = vminnmq_f32(
+                    vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(ar + x), voscale), vhalf), fzero), fpmax);
+                const int32x4_t   iv = vcvtq_s32_f32(f);
+                vst1_u16(dr + x, vmovn_u32(vreinterpretq_u32_s32(iv)));
+            }
+            for (; x < w; ++x) {
+                dr[x] = (uint16_t)mcd_dft_f2i_neon(ar[x], oscale, pmax);
+            }
+        }
+    } else {
+        uint8_t* d = (uint8_t*)dst->data;
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            uint8_t*     dr = d + (size_t)y * dst->stride;
+            const float* ar = acc + (size_t)y * w;
+            uint32_t     x  = 0;
+            for (; x + 8u <= w; x += 8u) {
+                const float32x4_t f0  = vminnmq_f32(
+                    vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(ar + x), voscale), vhalf), fzero), fpmax);
+                const float32x4_t f1  = vminnmq_f32(
+                    vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(ar + x + 4u), voscale), vhalf), fzero), fpmax);
+                const int32x4_t   iv0 = vcvtq_s32_f32(f0);
+                const int32x4_t   iv1 = vcvtq_s32_f32(f1);
+                const uint16x8_t  p16 = vcombine_u16(vmovn_u32(vreinterpretq_u32_s32(iv0)),
+                                                     vmovn_u32(vreinterpretq_u32_s32(iv1)));
+                vst1_u8(dr + x, vmovn_u16(p16));
+            }
+            for (; x < w; ++x) {
+                dr[x] = (uint8_t)mcd_dft_f2i_neon(ar[x], oscale, pmax);
+            }
+        }
+    }
+}
+
+void svt_mcd_simd_dft_store_merge_band_neon(McdPlane* dst, const McdPlane* src, const float* acc,
+                                            const uint16_t* mask_lut, uint32_t w, uint32_t y_start, uint32_t y_end,
+                                            float oscale, uint32_t pmax, uint32_t bitdepth) {
+    const float32x4_t voscale = vdupq_n_f32(oscale);
+    const float32x4_t vhalf_f = vdupq_n_f32(0.5f);
+    const float32x4_t fzero   = vdupq_n_f32(0.0f);
+    const float32x4_t fpmax   = vdupq_n_f32((float)pmax);
+    const uint32x4_t  vpmaxu  = vdupq_n_u32(pmax);
+    const uint32x4_t  vhalf_u = vdupq_n_u32(pmax >> 1);
+    const uint32x4_t  v1u     = vdupq_n_u32(1);
+    const int32x4_t   vnegbd  = vdupq_n_s32(-(int32_t)bitdepth);
+    const uint32_t    half    = pmax >> 1;
+    if (dst->highbd) {
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            const uint16_t* sr = (const uint16_t*)src->data + (size_t)y * src->stride;
+            uint16_t*       dr = (uint16_t*)dst->data + (size_t)y * dst->stride;
+            const float*    ar = acc + (size_t)y * w;
+            uint32_t        x  = 0;
+            for (; x + 4u <= w; x += 4u) {
+                const float32x4_t f  = vminnmq_f32(
+                    vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(ar + x), voscale), vhalf_f), fzero), fpmax);
+                const uint32x4_t  fv = vreinterpretq_u32_s32(vcvtq_s32_f32(f));
+                const uint32x4_t  sv = vminq_u32(vmovl_u16(vld1_u16(sr + x)), vpmaxu);
+                uint32_t          idx[4];
+                vst1q_u32(idx, sv);
+                const uint32_t   ma[4] = {mask_lut[idx[0]], mask_lut[idx[1]], mask_lut[idx[2]], mask_lut[idx[3]]};
+                const uint32x4_t m     = vld1q_u32(ma);
+                const uint32x4_t num   = vaddq_u32(
+                    vaddq_u32(vmulq_u32(fv, vsubq_u32(vpmaxu, m)), vmulq_u32(sv, m)), vhalf_u);
+                const uint32x4_t iv = vminq_u32(
+                    vshlq_u32(vaddq_u32(vaddq_u32(num, v1u), vshlq_u32(num, vnegbd)), vnegbd), vpmaxu);
+                vst1_u16(dr + x, vmovn_u32(iv));
+            }
+            for (; x < w; ++x) {
+                const uint32_t fv  = (uint32_t)mcd_dft_f2i_neon(ar[x], oscale, pmax);
+                const uint32_t sv  = sr[x] <= pmax ? sr[x] : pmax;
+                const uint32_t m   = mask_lut[sv];
+                const uint32_t num = fv * (pmax - m) + sv * m + half;
+                const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
+                dr[x]              = (uint16_t)(iv > pmax ? pmax : iv);
+            }
+        }
+    } else {
+        for (uint32_t y = y_start; y < y_end; ++y) {
+            const uint8_t* sr = (const uint8_t*)src->data + (size_t)y * src->stride;
+            uint8_t*       dr = (uint8_t*)dst->data + (size_t)y * dst->stride;
+            const float*   ar = acc + (size_t)y * w;
+            uint32_t       x  = 0;
+            for (; x + 4u <= w; x += 4u) {
+                const float32x4_t f  = vminnmq_f32(
+                    vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(ar + x), voscale), vhalf_f), fzero), fpmax);
+                const uint32x4_t  fv = vreinterpretq_u32_s32(vcvtq_s32_f32(f));
+                const uint32_t    sa[4] = {sr[x], sr[x + 1u], sr[x + 2u], sr[x + 3u]};
+                const uint32x4_t  sv    = vld1q_u32(sa);
+                const uint32_t    ma[4] = {mask_lut[sa[0]], mask_lut[sa[1]], mask_lut[sa[2]], mask_lut[sa[3]]};
+                const uint32x4_t  m     = vld1q_u32(ma);
+                const uint32x4_t  num   = vaddq_u32(
+                    vaddq_u32(vmulq_u32(fv, vsubq_u32(vpmaxu, m)), vmulq_u32(sv, m)), vhalf_u);
+                const uint32x4_t iv = vminq_u32(
+                    vshlq_u32(vaddq_u32(vaddq_u32(num, v1u), vshlq_u32(num, vnegbd)), vnegbd), vpmaxu);
+                const uint16x4_t p16 = vmovn_u32(iv);
+                const uint8x8_t  p8  = vmovn_u16(vcombine_u16(p16, p16));
+                dr[x + 0u]           = vget_lane_u8(p8, 0);
+                dr[x + 1u]           = vget_lane_u8(p8, 1);
+                dr[x + 2u]           = vget_lane_u8(p8, 2);
+                dr[x + 3u]           = vget_lane_u8(p8, 3);
+            }
+            for (; x < w; ++x) {
+                const uint32_t fv  = (uint32_t)mcd_dft_f2i_neon(ar[x], oscale, pmax);
+                const uint32_t sv  = sr[x];
+                const uint32_t m   = mask_lut[sv];
+                const uint32_t num = fv * (pmax - m) + sv * m + half;
+                const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
+                dr[x]              = (uint8_t)(iv > pmax ? pmax : iv);
+            }
+        }
+    }
+}
+
 static void mcd_dft_flush_row_neon(const McdPlane* src, McdPlane* dst, const float* arow, uint32_t oy, uint32_t w,
                                    float oscale, uint32_t pmax, uint32_t bitdepth, const uint16_t* mask_lut) {
+    McdPlane drow;
+    drow.w      = w;
+    drow.h      = 1u;
+    drow.stride = dst->stride;
+    drow.highbd = dst->highbd;
+    drow.data   = dst->highbd ? (void*)((uint16_t*)dst->data + (size_t)oy * dst->stride)
+                              : (void*)((uint8_t*)dst->data + (size_t)oy * dst->stride);
     if (mask_lut) {
-        McdPlane drow, srow;
-        drow.w      = w;
-        drow.h      = 1u;
-        drow.stride = dst->stride;
-        drow.highbd = dst->highbd;
-        drow.data   = dst->highbd ? (void*)((uint16_t*)dst->data + (size_t)oy * dst->stride)
-                                  : (void*)((uint8_t*)dst->data + (size_t)oy * dst->stride);
+        McdPlane srow;
         srow.w      = w;
         srow.h      = 1u;
         srow.stride = src->stride;
         srow.highbd = src->highbd;
         srow.data   = src->highbd ? (void*)((const uint16_t*)src->data + (size_t)oy * src->stride)
                                   : (void*)((const uint8_t*)src->data + (size_t)oy * src->stride);
-        svt_mcd_simd_dft_store_merge_band_c(&drow, &srow, arow, mask_lut, w, 0u, 1u, oscale, pmax, bitdepth);
-        return;
-    }
-    const float32x4_t voscale = vdupq_n_f32(oscale);
-    const float32x4_t vhalf   = vdupq_n_f32(0.5f);
-    const float32x4_t fzero   = vdupq_n_f32(0.0f);
-    const float32x4_t fpmax   = vdupq_n_f32((float)pmax);
-    if (dst->highbd) {
-        uint16_t* dr = (uint16_t*)dst->data + (size_t)oy * dst->stride;
-        uint32_t  x  = 0;
-        for (; x + 4u <= w; x += 4u) {
-            const float32x4_t f  = vminnmq_f32(vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(arow + x), voscale), vhalf),
-                                                           fzero),
-                                               fpmax);
-            const int32x4_t   iv = vcvtq_s32_f32(f);
-            vst1_u16(dr + x, vmovn_u32(vreinterpretq_u32_s32(iv)));
-        }
-        for (; x < w; ++x) {
-            float fv = arow[x] * oscale + 0.5f;
-            if (!(fv > 0.0f)) {
-                fv = 0.0f;
-            } else if (fv > (float)pmax) {
-                fv = (float)pmax;
-            }
-            dr[x] = (uint16_t)(int32_t)fv;
-        }
+        svt_mcd_simd_dft_store_merge_band_neon(&drow, &srow, arow, mask_lut, w, 0u, 1u, oscale, pmax, bitdepth);
     } else {
-        uint8_t* dr = (uint8_t*)dst->data + (size_t)oy * dst->stride;
-        uint32_t x  = 0;
-        for (; x + 8u <= w; x += 8u) {
-            const float32x4_t f0  = vminnmq_f32(
-                vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(arow + x), voscale), vhalf), fzero), fpmax);
-            const float32x4_t f1  = vminnmq_f32(
-                vmaxnmq_f32(vaddq_f32(vmulq_f32(vld1q_f32(arow + x + 4u), voscale), vhalf), fzero), fpmax);
-            const int32x4_t   iv0 = vcvtq_s32_f32(f0);
-            const int32x4_t   iv1 = vcvtq_s32_f32(f1);
-            const uint16x8_t  p16 = vcombine_u16(vmovn_u32(vreinterpretq_u32_s32(iv0)),
-                                                 vmovn_u32(vreinterpretq_u32_s32(iv1)));
-            vst1_u8(dr + x, vmovn_u16(p16));
-        }
-        for (; x < w; ++x) {
-            float fv = arow[x] * oscale + 0.5f;
-            if (!(fv > 0.0f)) {
-                fv = 0.0f;
-            } else if (fv > (float)pmax) {
-                fv = (float)pmax;
-            }
-            dr[x] = (uint8_t)(int32_t)fv;
-        }
+        svt_mcd_simd_dft_store_band_neon(&drow, arow, w, 0u, 1u, oscale, pmax);
     }
 }
 
 int svt_mcd_simd_dfttest_stream_band_neon(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                           uint32_t bitdepth, uint32_t y_start, uint32_t y_end, const uint16_t* mask_lut,
                                           struct McdDftScratch* sc) {
+    if (!ctx || !src || !dst || !src->data || !dst->data || dst->data == src->data) {
+        return MCD_ERR_PARAM;
+    }
     if (ctx->sbsize != MCD_DFT_N) {
         return svt_mcd_simd_dfttest_stream_band_c(ctx, src, dst, bitdepth, y_start, y_end, mask_lut, sc);
     }
@@ -357,19 +452,33 @@ int svt_mcd_simd_dfttest_stream_band_neon(const struct McdDftCtx* ctx, const Mcd
 
     for (; by < by_hi && by + MCD_DFT_N <= ph; by += (uint32_t)st) {
         for (; next_y < by + MCD_DFT_N; ++next_y) {
-            const uint32_t sy   = (uint32_t)mcd_dft_mirror((int32_t)next_y - off_y, h);
-            float*         prow = pad_ring + (size_t)(next_y & 15u) * pad_pitch;
-            const size_t   srow = (size_t)sy * src->stride;
+            const uint32_t    sy   = (uint32_t)mcd_dft_mirror((int32_t)next_y - off_y, h);
+            float*            prow = pad_ring + (size_t)(next_y & 15u) * pad_pitch;
+            const size_t      srow = (size_t)sy * src->stride;
+            const uint32_t    ux0  = (uint32_t)off_x;
+            const float32x4_t visc = vdupq_n_f32(iscale);
             if (src->highbd) {
                 const uint16_t* s = (const uint16_t*)src->data + srow;
-                for (uint32_t x = 0; x < (uint32_t)off_x; ++x) prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
-                for (uint32_t x = 0; x < w; ++x) prow[(uint32_t)off_x + x] = (float)s[x] * iscale;
-                for (uint32_t x = (uint32_t)off_x + w; x < pdw; ++x) prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
+                for (uint32_t x = 0; x < ux0; ++x) prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
+                uint32_t x = 0;
+                for (; x + 8u <= w; x += 8u) {
+                    const uint16x8_t raw = vld1q_u16(s + x);
+                    vst1q_f32(prow + ux0 + x, vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(raw))), visc));
+                    vst1q_f32(prow + ux0 + x + 4u, vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(raw))), visc));
+                }
+                for (; x < w; ++x) prow[ux0 + x] = (float)s[x] * iscale;
+                for (uint32_t px = ux0 + w; px < pdw; ++px) prow[px] = (float)s[(uint32_t)xmap[px]] * iscale;
             } else {
                 const uint8_t* s = (const uint8_t*)src->data + srow;
-                for (uint32_t x = 0; x < (uint32_t)off_x; ++x) prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
-                for (uint32_t x = 0; x < w; ++x) prow[(uint32_t)off_x + x] = (float)s[x] * iscale;
-                for (uint32_t x = (uint32_t)off_x + w; x < pdw; ++x) prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
+                for (uint32_t x = 0; x < ux0; ++x) prow[x] = (float)s[(uint32_t)xmap[x]] * iscale;
+                uint32_t x = 0;
+                for (; x + 8u <= w; x += 8u) {
+                    const uint16x8_t u16 = vmovl_u8(vld1_u8(s + x));
+                    vst1q_f32(prow + ux0 + x, vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(u16))), visc));
+                    vst1q_f32(prow + ux0 + x + 4u, vmulq_f32(vcvtq_f32_u32(vmovl_u16(vget_high_u16(u16))), visc));
+                }
+                for (; x < w; ++x) prow[ux0 + x] = (float)s[x] * iscale;
+                for (uint32_t px = ux0 + w; px < pdw; ++px) prow[px] = (float)s[(uint32_t)xmap[px]] * iscale;
             }
         }
         for (uint32_t bx = 0; bx + MCD_DFT_N <= pw;) {
@@ -446,7 +555,7 @@ int svt_mcd_simd_dfttest_plane_with_ctx_neon(const struct McdDftCtx* ctx, const 
         dst->h      = h;
         dst->stride = w;
         dst->highbd = src->highbd;
-    } else if (dst->w != w || dst->h != h || dst->stride < w || dst->highbd != src->highbd) {
+    } else if (dst->w != w || dst->h != h || dst->stride < w || dst->highbd != src->highbd || dst->data == src->data) {
         return MCD_ERR_PARAM;
     }
 

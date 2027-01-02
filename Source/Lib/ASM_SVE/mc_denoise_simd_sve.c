@@ -18,6 +18,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include <stdlib.h>
+#include <string.h>
 
 void svt_mcd_simd_fetch_u8_row_sve(const uint8_t* row, uint16_t* dst, uint32_t w) {
     const uint32_t vl16 = (uint32_t)svcnth();
@@ -214,7 +215,7 @@ int svt_mcd_simd_mask_merge_sve(const McdPlane* src_planes, const McdPlane* filt
     if (n_planes != 1 && n_planes != 3) {
         return MCD_ERR_PARAM;
     }
-    if (n_planes == 3 && !(x_ss == 1 && y_ss == 1)) {
+    if (n_planes == 3 && !((x_ss == 1 && y_ss == 1) || (x_ss == 0 && y_ss == 0))) {
         return MCD_ERR_PARAM;
     }
     if (bitdepth != 8 && bitdepth != 10 && bitdepth != 12) {
@@ -230,27 +231,54 @@ int svt_mcd_simd_mask_merge_sve(const McdPlane* src_planes, const McdPlane* filt
             return MCD_ERR_PARAM;
         }
     }
+    if (n_planes == 3 && x_ss == 0 && y_ss == 0 &&
+        (src_planes[1].w != src_planes[0].w || src_planes[1].h != src_planes[0].h ||
+         src_planes[2].w != src_planes[0].w || src_planes[2].h != src_planes[0].h)) {
+        return MCD_ERR_PARAM;
+    }
     const uint32_t pmax = (1u << bitdepth) - 1;
     uint16_t       mask_lut[4096];
     mcd_merge_build_lut(mask_lut, bitdepth, full_range);
-    const McdPlane* yl = &src_planes[0];
-    uint32_t        stack_rows[4u * 4100u];
-    const size_t    need_elems = (n_planes == 3u ? 4u : 1u) * (size_t)yl->w;
-    uint32_t*       heap_rows  = NULL;
-    uint32_t*       mrows      = stack_rows;
+    const McdPlane* yl       = &src_planes[0];
+    McdPlane        yl_snap  = *yl;
+    void*           snap_buf = NULL;
+    if (n_planes > 1u && out_planes[0].data == src_planes[0].data) {
+        const size_t esz = yl->highbd ? sizeof(uint16_t) : sizeof(uint8_t);
+        snap_buf         = malloc((size_t)yl->w * yl->h * esz);
+        if (!snap_buf) {
+            return MCD_ERR_NOMEM;
+        }
+        for (uint32_t y = 0; y < yl->h; ++y) {
+            memcpy((uint8_t*)snap_buf + (size_t)y * yl->w * esz,
+                   (const uint8_t*)yl->data + (size_t)y * yl->stride * esz,
+                   (size_t)yl->w * esz);
+        }
+        yl_snap.data   = snap_buf;
+        yl_snap.stride = yl->w;
+        yl             = &yl_snap;
+    }
+    uint32_t     stack_rows[4u * 4100u];
+    const size_t need_elems = ((n_planes == 3u && y_ss == 1u) ? 4u : 1u) * (size_t)yl->w;
+    uint32_t*    heap_rows  = NULL;
+    uint32_t*    mrows      = stack_rows;
     if (yl->w > 4100u) {
         if ((size_t)yl->w > SIZE_MAX / (4u * sizeof(uint32_t))) {
+            free(snap_buf);
             return MCD_ERR_NOMEM;
         }
         heap_rows = (uint32_t*)malloc(need_elems * sizeof(uint32_t));
         if (!heap_rows) {
+            free(snap_buf);
             return MCD_ERR_NOMEM;
         }
         mrows = heap_rows;
     }
     mcd_sve_merge_luma(&src_planes[0], &filt_planes[0], &out_planes[0], yl, mrows, mask_lut, pmax, bitdepth);
     if (n_planes == 3u) {
-        if (src_planes[1].w == src_planes[2].w && src_planes[1].h == src_planes[2].h) {
+        if (x_ss == 0u && y_ss == 0u) {
+            mcd_sve_merge_luma(&src_planes[1], &filt_planes[1], &out_planes[1], yl, mrows, mask_lut, pmax, bitdepth);
+            mcd_sve_merge_luma(&src_planes[2], &filt_planes[2], &out_planes[2], yl, mrows, mask_lut, pmax, bitdepth);
+        } else if (src_planes[1].w == src_planes[2].w && src_planes[1].h == src_planes[2].h) {
             mcd_sve_merge_chroma(&src_planes[1],
                                  &filt_planes[1],
                                  &out_planes[1],
@@ -291,6 +319,7 @@ int svt_mcd_simd_mask_merge_sve(const McdPlane* src_planes, const McdPlane* filt
         }
     }
     free(heap_rows);
+    free(snap_buf);
     return MCD_SUCCESS;
 }
 

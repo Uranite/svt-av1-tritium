@@ -414,6 +414,18 @@ static void mcd_dft_fill_pad_row_avx512(const McdPlane* src, const int32_t* xmap
     }
 }
 
+static inline int32_t mcd_dft_f2i_avx512(float a, float oscale, uint32_t pmax) {
+    const float f = a * oscale + 0.5f;
+    if (!(f > 0.0f)) {
+        return 0;
+    }
+    const float fpmax = (float)pmax;
+    if (f >= fpmax) {
+        return (int32_t)pmax;
+    }
+    return (int32_t)f;
+}
+
 void svt_mcd_simd_dft_store_band_avx512(McdPlane* dst, const float* acc, uint32_t w, uint32_t y_start, uint32_t y_end,
                                         float oscale, uint32_t pmax) {
     const __m512 voscale = _mm512_set1_ps(oscale);
@@ -433,13 +445,7 @@ void svt_mcd_simd_dft_store_band_avx512(McdPlane* dst, const float* acc, uint32_
                 _mm256_storeu_si256((__m256i*)(void*)(dr + x), _mm512_cvtusepi32_epi16(_mm512_cvttps_epi32(f)));
             }
             for (; x < w; ++x) {
-                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
-                if (v < 0) {
-                    v = 0;
-                } else if (v > (int32_t)pmax) {
-                    v = (int32_t)pmax;
-                }
-                dr[x] = (uint16_t)v;
+                dr[x] = (uint16_t)mcd_dft_f2i_avx512(ar[x], oscale, pmax);
             }
         }
     } else {
@@ -454,13 +460,7 @@ void svt_mcd_simd_dft_store_band_avx512(McdPlane* dst, const float* acc, uint32_
                 _mm_storeu_si128((__m128i*)(void*)(dr + x), _mm512_cvtusepi32_epi8(_mm512_cvttps_epi32(f)));
             }
             for (; x < w; ++x) {
-                int32_t v = (int32_t)(ar[x] * oscale + 0.5f);
-                if (v < 0) {
-                    v = 0;
-                } else if (v > (int32_t)pmax) {
-                    v = (int32_t)pmax;
-                }
-                dr[x] = (uint8_t)v;
+                dr[x] = (uint8_t)mcd_dft_f2i_avx512(ar[x], oscale, pmax);
             }
         }
     }
@@ -477,6 +477,7 @@ void svt_mcd_simd_dft_store_merge_band_avx512(McdPlane* dst, const McdPlane* src
     const __m512i vhalf_i = _mm512_set1_epi32((int)(pmax >> 1));
     const __m512i v1i     = _mm512_set1_epi32(1);
     const __m512i vmask16 = _mm512_set1_epi32(0xFFFF);
+    const __m512i vlast_m = _mm512_set1_epi32((int32_t)mask_lut[pmax]);
 
     if (dst->highbd) {
         uint16_t*       d = (uint16_t*)dst->data;
@@ -492,7 +493,9 @@ void svt_mcd_simd_dft_store_merge_band_avx512(McdPlane* dst, const McdPlane* src
                 const __m512i fv = _mm512_cvttps_epi32(f);
                 const __m512i sv = _mm512_min_epi32(
                     _mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)(const void*)(sr + x))), vpmaxi);
-                const __m512i m     = _mm512_and_si512(_mm512_i32gather_epi32(sv, (const void*)mask_lut, 2), vmask16);
+                const __mmask16 lt_max = _mm512_cmpgt_epi32_mask(vpmaxi, sv);
+                const __m512i   m      = _mm512_and_si512(
+                    _mm512_mask_i32gather_epi32(vlast_m, lt_max, sv, (const void*)mask_lut, 2), vmask16);
                 const __m512i inv_m = _mm512_sub_epi32(vpmaxi, m);
                 const __m512i num   = _mm512_add_epi32(
                     _mm512_add_epi32(_mm512_mullo_epi32(fv, inv_m), _mm512_mullo_epi32(sv, m)), vhalf_i);
@@ -504,15 +507,10 @@ void svt_mcd_simd_dft_store_merge_band_avx512(McdPlane* dst, const McdPlane* src
                 _mm256_storeu_si256((__m256i*)(void*)(dr + x), _mm512_cvtusepi32_epi16(iv));
             }
             for (; x < w; ++x) {
-                int32_t fv = (int32_t)(ar[x] * oscale + 0.5f);
-                if (fv < 0) {
-                    fv = 0;
-                } else if (fv > (int32_t)pmax) {
-                    fv = (int32_t)pmax;
-                }
+                const uint32_t fv  = (uint32_t)mcd_dft_f2i_avx512(ar[x], oscale, pmax);
                 const uint32_t sv  = sr[x] <= pmax ? sr[x] : pmax;
                 const uint32_t m   = mask_lut[sv];
-                const uint32_t num = (uint32_t)fv * (pmax - m) + sv * m + (pmax >> 1);
+                const uint32_t num = fv * (pmax - m) + sv * m + (pmax >> 1);
                 const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
                 dr[x]              = (uint16_t)(iv > pmax ? pmax : iv);
             }
@@ -530,7 +528,9 @@ void svt_mcd_simd_dft_store_merge_band_avx512(McdPlane* dst, const McdPlane* src
                 f                   = _mm512_min_ps(_mm512_max_ps(f, fzero), fpmax);
                 const __m512i fv    = _mm512_cvttps_epi32(f);
                 const __m512i sv    = _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(const void*)(sr + x)));
-                const __m512i m     = _mm512_and_si512(_mm512_i32gather_epi32(sv, (const void*)mask_lut, 2), vmask16);
+                const __mmask16 lt_max = _mm512_cmpgt_epi32_mask(vpmaxi, sv);
+                const __m512i   m      = _mm512_and_si512(
+                    _mm512_mask_i32gather_epi32(vlast_m, lt_max, sv, (const void*)mask_lut, 2), vmask16);
                 const __m512i inv_m = _mm512_sub_epi32(vpmaxi, m);
                 const __m512i num   = _mm512_add_epi32(
                     _mm512_add_epi32(_mm512_mullo_epi32(fv, inv_m), _mm512_mullo_epi32(sv, m)), vhalf_i);
@@ -542,15 +542,10 @@ void svt_mcd_simd_dft_store_merge_band_avx512(McdPlane* dst, const McdPlane* src
                 _mm_storeu_si128((__m128i*)(void*)(dr + x), _mm512_cvtusepi32_epi8(iv));
             }
             for (; x < w; ++x) {
-                int32_t fv = (int32_t)(ar[x] * oscale + 0.5f);
-                if (fv < 0) {
-                    fv = 0;
-                } else if (fv > (int32_t)pmax) {
-                    fv = (int32_t)pmax;
-                }
+                const uint32_t fv  = (uint32_t)mcd_dft_f2i_avx512(ar[x], oscale, pmax);
                 const uint32_t sv  = sr[x];
                 const uint32_t m   = mask_lut[sv];
-                const uint32_t num = (uint32_t)fv * (pmax - m) + sv * m + (pmax >> 1);
+                const uint32_t num = fv * (pmax - m) + sv * m + (pmax >> 1);
                 const uint32_t iv  = (num + 1u + (num >> bitdepth)) >> bitdepth;
                 dr[x]              = (uint8_t)(iv > pmax ? pmax : iv);
             }
@@ -585,6 +580,9 @@ static inline void mcd_dft_flush_row_avx512(const McdPlane* src, McdPlane* dst, 
 int svt_mcd_simd_dfttest_stream_band_avx512(const struct McdDftCtx* ctx, const McdPlane* src, McdPlane* dst,
                                             uint32_t bitdepth, uint32_t y_start, uint32_t y_end,
                                             const uint16_t* mask_lut, struct McdDftScratch* sc) {
+    if (!ctx || !src || !dst || !src->data || !dst->data || dst->data == src->data) {
+        return MCD_ERR_PARAM;
+    }
     if (ctx->sbsize != MCD_DFT_N) {
         return svt_mcd_simd_dfttest_stream_band_c(ctx, src, dst, bitdepth, y_start, y_end, mask_lut, sc);
     }
@@ -605,7 +603,8 @@ int svt_mcd_simd_dfttest_stream_band_avx512(const struct McdDftCtx* ctx, const M
     const float    iscale    = 1.0f / (float)(1u << (bitdepth - 8u));
     const float    oscale    = (float)(1u << (bitdepth - 8u));
 
-    if ((size_t)MCD_DFT_N > SIZE_MAX / (size_t)pad_pitch / sizeof(float)) {
+    if (pw < w || ph < h || pdw < pw || pad_pitch < pdw || acc_pitch < pw ||
+        (size_t)MCD_DFT_N > SIZE_MAX / (size_t)pad_pitch / sizeof(float)) {
         return MCD_ERR_NOMEM;
     }
 
@@ -716,7 +715,7 @@ int svt_mcd_simd_dfttest_plane_with_ctx_avx512(const struct McdDftCtx* ctx, cons
         dst->h      = h;
         dst->stride = w;
         dst->highbd = src->highbd;
-    } else if (dst->w != w || dst->h != h || dst->stride < w || dst->highbd != src->highbd) {
+    } else if (dst->w != w || dst->h != h || dst->stride < w || dst->highbd != src->highbd || dst->data == src->data) {
         return MCD_ERR_PARAM;
     }
 

@@ -3,13 +3,16 @@
  * GPL-3.0-or-later
  */
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include "common_dsp_rtcd.h"
 #include "gtest/gtest.h"
 #include "mc_denoise.h"
+#include "mc_denoise_internal.h"
 
 namespace {
 
@@ -641,6 +644,207 @@ TEST(McDenoiseDfttestTest,
                 }
 
                 svt_mcd_dfttest_ctx_destroy(&ctx);
+            }
+        }
+    }
+}
+
+TEST(McDenoiseDfttestTest, RejectsInPlaceDstEqSrcAndAutoAllocatesDst) {
+    ScopedRtcdRestore restore;
+    McdDftCfg cfg = default_dft_cfg();
+    McdDftCtx* ctx = nullptr;
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+
+    const uint32_t w = 32u, h = 24u;
+    std::vector<uint8_t> buf((size_t)w * h, 100u);
+    McdPlane same{w, h, w, false, buf.data()};
+    McdPlane auto_dst{0u, 0u, 0u, false, nullptr};
+
+    const EbCpuFlags hw = mcd_test_hw_cpu_flags();
+    const EbCpuFlags tiers[] = {
+        0u,
+#if defined(ARCH_X86_64)
+        EB_CPU_FLAGS_SSE2,
+        EB_CPU_FLAGS_SSE4_1,
+        EB_CPU_FLAGS_AVX2,
+#endif
+    };
+    for (EbCpuFlags fl : tiers) {
+        if ((hw & fl) != fl) continue;
+        svt_aom_setup_common_rtcd_internal(fl);
+        EXPECT_EQ(svt_mcd_simd_dfttest_plane_with_ctx(ctx, &same, &same, 8u),
+                  MCD_ERR_PARAM);
+        EXPECT_EQ(svt_mcd_simd_dfttest_stream_band(
+                      ctx, &same, &same, 8u, 0u, h, nullptr, nullptr),
+                  MCD_ERR_PARAM);
+        EXPECT_EQ(svt_mcd_simd_dfttest_plane_with_ctx(ctx, &same, &auto_dst, 8u),
+                  MCD_SUCCESS);
+        EXPECT_NE(auto_dst.data, nullptr);
+        std::free(auto_dst.data);
+        auto_dst.data = nullptr;
+    }
+    EXPECT_EQ(svt_mcd_dfttest_plane_with_ctx_pool_merge(
+                  ctx, &same, &same, 8u, nullptr, nullptr, true, false),
+              MCD_ERR_PARAM);
+    svt_mcd_dfttest_ctx_destroy(&ctx);
+}
+
+TEST(McDenoiseDfttestTest, StoreAndMergeBandClampNanInfExactLutAndTiers) {
+    ScopedRtcdRestore restore;
+    const EbCpuFlags hw = mcd_test_hw_cpu_flags();
+    const EbCpuFlags tiers[] = {
+#if defined(ARCH_X86_64)
+        EB_CPU_FLAGS_SSE2,
+        EB_CPU_FLAGS_SSE4_1,
+        EB_CPU_FLAGS_AVX2,
+#elif defined(ARCH_AARCH64)
+        EB_CPU_FLAGS_NEON,
+#endif
+    };
+
+    const uint32_t w = 37u, h = 4u;
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    const float ninf = -std::numeric_limits<float>::infinity();
+
+    std::vector<float> acc((size_t)w * h);
+    for (size_t i = 0; i < acc.size(); ++i) {
+        if (i % 7u == 0u) acc[i] = qnan;
+        else if (i % 7u == 1u) acc[i] = pinf;
+        else if (i % 7u == 2u) acc[i] = ninf;
+        else if (i % 7u == 3u) acc[i] = -50.0f;
+        else if (i % 7u == 4u) acc[i] = 10000.0f;
+        else acc[i] = (float)(i * 3u % 260u);
+    }
+
+    // Exact 4096-element LUT to catch any 2-byte OOB gather past mask_lut[pmax]
+    std::vector<uint16_t> lut(4096u);
+    for (uint32_t i = 0; i < 4096u; ++i) {
+        lut[i] = (uint16_t)((i * 37u) & 0x3FFu);
+    }
+
+    // 8-bit and 12-bit (pmax=4095 right at end of exact 4096-element LUT)
+    for (uint32_t bd : {8u, 12u}) {
+        const bool hbd = bd > 8u;
+        const uint32_t pmax = (1u << bd) - 1u;
+        const float oscale = (float)(1u << (bd - 8u));
+        std::vector<uint16_t> s16((size_t)w * h), r16((size_t)w * h),
+            t16((size_t)w * h);
+        std::vector<uint8_t> s8((size_t)w * h), r8((size_t)w * h),
+            t8((size_t)w * h);
+        for (size_t i = 0; i < (size_t)w * h; ++i) {
+            const uint32_t v = (i % 3u == 0u) ? pmax : (uint32_t)(i * 19u % (pmax + 1u));
+            if (hbd) s16[i] = (uint16_t)v;
+            else s8[i] = (uint8_t)v;
+        }
+        McdPlane ps{w, h, w, hbd, hbd ? (void*)s16.data() : (void*)s8.data()};
+        McdPlane pr{w, h, w, hbd, hbd ? (void*)r16.data() : (void*)r8.data()};
+        McdPlane pt{w, h, w, hbd, hbd ? (void*)t16.data() : (void*)t8.data()};
+
+        svt_aom_setup_common_rtcd_internal(0u);
+        svt_mcd_simd_dft_store_band(&pr, acc.data(), w, 0u, h, oscale, pmax);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            svt_aom_setup_common_rtcd_internal(fl);
+            svt_mcd_simd_dft_store_band(&pt, acc.data(), w, 0u, h, oscale, pmax);
+            if (hbd) EXPECT_EQ(r16, t16) << "store bd=" << bd;
+            else EXPECT_EQ(r8, t8) << "store bd=" << bd;
+        }
+
+        svt_aom_setup_common_rtcd_internal(0u);
+        svt_mcd_simd_dft_store_merge_band(
+            &pr, &ps, acc.data(), lut.data(), w, 0u, h, oscale, pmax, bd);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            svt_aom_setup_common_rtcd_internal(fl);
+            svt_mcd_simd_dft_store_merge_band(
+                &pt, &ps, acc.data(), lut.data(), w, 0u, h, oscale, pmax, bd);
+            if (hbd) EXPECT_EQ(r16, t16) << "merge bd=" << bd;
+            else EXPECT_EQ(r8, t8) << "merge bd=" << bd;
+        }
+    }
+}
+
+TEST(McDenoiseDfttestTest, Non16SbsizeMatchesScalarAndRejectsShortStrideMerge) {
+    ScopedRtcdRestore restore;
+    const uint32_t w = 33u, h = 21u;
+    std::vector<uint8_t> src((size_t)w * h), ref((size_t)w * h),
+        got((size_t)w * h);
+    uint32_t seed = 0x51a7u;
+    for (uint8_t& v : src) v = (uint8_t)(lcg(&seed) & 0xFFu);
+
+    McdDftCfg cfg = default_dft_cfg();
+    cfg.sbsize = 8;
+    cfg.sosize = 6;
+    McdDftCtx* ctx = nullptr;
+    ASSERT_EQ(svt_mcd_dfttest_ctx_create_cfg(&cfg, &ctx), MCD_SUCCESS);
+
+    McdPlane ps{w, h, w, false, src.data()};
+    McdPlane pr{w, h, w, false, ref.data()};
+    McdPlane pg{w, h, w, false, got.data()};
+    ASSERT_EQ(svt_mcd_simd_dfttest_plane_with_ctx_c(ctx, &ps, &pr, 8u),
+              MCD_SUCCESS);
+    ASSERT_EQ(svt_mcd_simd_dfttest_plane_with_ctx(ctx, &ps, &pg, 8u),
+              MCD_SUCCESS);
+    EXPECT_EQ(ref, got);
+    svt_mcd_dfttest_ctx_destroy(&ctx);
+
+    McdPlane bad{w, h, w - 1u, false, src.data()};
+    EXPECT_EQ(svt_mcd_simd_mask_merge_c(&bad, &ps, &pg, 1u, 0u, 0u, 8u, false, 0u),
+              MCD_ERR_PARAM);
+}
+
+TEST(McDenoiseDfttestTest, MaskMerge444MatchesScalarAcrossTiers) {
+    ScopedRtcdRestore restore;
+    const EbCpuFlags hw = mcd_test_hw_cpu_flags();
+    const EbCpuFlags tiers[] = {
+#if defined(ARCH_X86_64)
+        EB_CPU_FLAGS_SSE2,
+        EB_CPU_FLAGS_SSE4_1,
+        EB_CPU_FLAGS_AVX2,
+#elif defined(ARCH_AARCH64)
+        EB_CPU_FLAGS_NEON,
+#endif
+    };
+    const uint32_t w = 37u, h = 19u;
+    uint32_t seed = 0x13572468u;
+    for (uint32_t bd : {8u, 10u}) {
+        const bool hbd = bd > 8u;
+        const uint32_t peak = (1u << bd) - 1u;
+        const uint32_t x_ss = 0u, y_ss = 0u;  // 4:4:4
+        const size_t esz = hbd ? 2u : 1u;
+        std::vector<uint8_t> s[3], f[3], ref[3], got[3];
+        McdPlane ps[3], pf[3], pr[3], pg[3];
+        for (int p = 0; p < 3; ++p) {
+            s[p].resize((size_t)w * h * esz);
+            f[p].resize((size_t)w * h * esz);
+            ref[p].resize((size_t)w * h * esz);
+            got[p].resize((size_t)w * h * esz);
+            for (uint32_t i = 0; i < w * h; ++i) {
+                const uint32_t vs = lcg(&seed) % (peak + 1u);
+                const uint32_t vf = lcg(&seed) % (peak + 1u);
+                if (hbd) {
+                    reinterpret_cast<uint16_t*>(s[p].data())[i] = (uint16_t)vs;
+                    reinterpret_cast<uint16_t*>(f[p].data())[i] = (uint16_t)vf;
+                } else {
+                    s[p][i] = (uint8_t)vs;
+                    f[p][i] = (uint8_t)vf;
+                }
+            }
+            ps[p] = {w, h, w, hbd, s[p].data()};
+            pf[p] = {w, h, w, hbd, f[p].data()};
+            pr[p] = {w, h, w, hbd, ref[p].data()};
+            pg[p] = {w, h, w, hbd, got[p].data()};
+        }
+        ASSERT_EQ(svt_mcd_simd_mask_merge_c(ps, pf, pr, 3u, x_ss, y_ss, bd, false, 0u),
+                  MCD_SUCCESS);
+        for (EbCpuFlags fl : tiers) {
+            if ((hw & fl) != fl) continue;
+            svt_aom_setup_common_rtcd_internal(fl);
+            ASSERT_EQ(svt_mcd_simd_mask_merge(ps, pf, pg, 3u, x_ss, y_ss, bd, false, 0u),
+                      MCD_SUCCESS);
+            for (int p = 0; p < 3; ++p) {
+                EXPECT_EQ(ref[p], got[p]) << "bd=" << bd << " p=" << p;
             }
         }
     }
