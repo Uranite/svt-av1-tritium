@@ -679,7 +679,7 @@ distortion in the selected pipeline stages.
 
 - **0** disables the feature, the default value.
 - **1** enables Daala for CDEF.
-- **2** additionally enables Daala for TX/full-loop mode decisions: TX search, MDS3, and DCT TX.
+- **2** additionally enables Daala for TX/full-loop mode decisions (TX search, MDS3, and DCT TX).
 
 ### `--enable-daala-filtering [0-1]`
 `--enable-daala-filtering` uses the Daala perceptual distortion metric for in-loop filtering

@@ -25,7 +25,6 @@ typedef int32_t od_coeff;
 typedef struct DaalaSourceTile {
     uint32_t vx[9];
     double   sqrt_vx[9];
-    double   act_sq;
 } DaalaSourceTile;
 
 typedef struct DaalaSourceCache {
@@ -35,7 +34,6 @@ typedef struct DaalaSourceCache {
     DaalaSourceTile tiles[DAALA_MAX_8X8_TILES];
 } DaalaSourceCache;
 
-double svt_aom_daala_fast_pow_neg_1_6(double x);
 double svt_aom_daala_fast_pow_neg_1_3(double x);
 double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking);
 double svt_aom_od_compute_dist_md(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h);

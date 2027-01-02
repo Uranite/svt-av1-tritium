@@ -702,7 +702,7 @@ TEST_F(DaalaHbdScalingTest, RawBitDepthContract) {
     }
 }
 
-TEST_F(DaalaHbdScalingTest, SoftActMdContract) {
+TEST_F(DaalaHbdScalingTest, MdNoActivityContract) {
     // Zero area returns 0.
     uint8_t dummy[64] = {};
     ASSERT_EQ(svt_spatial_full_distortion_daala_md_kernel(
@@ -747,26 +747,26 @@ TEST_F(DaalaHbdScalingTest, SoftActMdContract) {
         src_pad, 0, 16, rec_pad, 0, 16, 12, 12, EB_EIGHT_BIT);
     ASSERT_EQ(d8_pad, d8_a);
 
-    // Softer -1/12 exponent narrows smooth-vs-textured ratio relative to standard -1/6.
+    // MD path is activity-invariant: flat vs. textured blocks with identical error and zero
+    // variance difference produce the exact same MD score, while standard od_compute_dist
+    // scales down the higher-variance block.
     uint16_t smooth_x[64], smooth_y[64], tex_x[64], tex_y[64];
     for (int i = 0; i < 64; ++i) {
         smooth_x[i] = 128;
         smooth_y[i] = 132;
-        int pat = ((i ^ (i >> 3)) & 1) ? 40 : -40;
-        tex_x[i] = (uint16_t)(128 + pat);
-        tex_y[i] = (uint16_t)(128 + pat + 4);
+        int pat     = ((i ^ (i >> 3)) & 1) ? 40 : -40;
+        tex_x[i]    = (uint16_t)(128 + pat);
+        tex_y[i]    = (uint16_t)(128 + pat + 4);
     }
-    double std_ratio = svt_aom_od_compute_dist(smooth_x, smooth_y, 8, 8, 99, 1) /
-                       svt_aom_od_compute_dist(tex_x, tex_y, 8, 8, 99, 1);
-    double md_ratio = svt_aom_od_compute_dist_md(smooth_x, smooth_y, 8, 8) /
-                      svt_aom_od_compute_dist_md(tex_x, tex_y, 8, 8);
-    ASSERT_GT(std_ratio, 1.0);
-    ASSERT_GT(md_ratio, 1.0);
-    ASSERT_LT(md_ratio, std_ratio);
+    const double std_smooth = svt_aom_od_compute_dist(smooth_x, smooth_y, 8, 8, 99, 1);
+    const double std_tex    = svt_aom_od_compute_dist(tex_x, tex_y, 8, 8, 99, 1);
+    const double md_smooth  = svt_aom_od_compute_dist_md(smooth_x, smooth_y, 8, 8);
+    const double md_tex     = svt_aom_od_compute_dist_md(tex_x, tex_y, 8, 8);
+    ASSERT_GT(std_smooth, std_tex);
+    ASSERT_DOUBLE_EQ(md_smooth, md_tex);
 }
 
 TEST_F(DaalaFullDistTest, FastPowAccuracy) {
-    double max_rel_1_6 = 0.0;
     double max_rel_1_3 = 0.0;
     for (int e = -2; e <= 16; ++e) {
         const double base = std::ldexp(1.0, e);
@@ -775,21 +775,15 @@ TEST_F(DaalaFullDistTest, FastPowAccuracy) {
             if (x < 0.25 || x > 65536.25) {
                 continue;
             }
-            const double ref6 = std::pow(x, -1.0 / 6.0);
-            const double got6 = svt_aom_daala_fast_pow_neg_1_6(x);
-            max_rel_1_6       = std::max(max_rel_1_6, std::fabs(got6 - ref6) / ref6);
-
             const double ref3 = std::pow(x, -1.0 / 3.0);
             const double got3 = svt_aom_daala_fast_pow_neg_1_3(x);
             max_rel_1_3       = std::max(max_rel_1_3, std::fabs(got3 - ref3) / ref3);
         }
     }
-    EXPECT_LT(max_rel_1_6, 1e-4) << "max_rel_1_6=" << max_rel_1_6;
     EXPECT_LT(max_rel_1_3, 1e-4) << "max_rel_1_3=" << max_rel_1_3;
 
     // Out-of-range fallback matches std::pow.
     for (double x : {0.01, 1e9}) {
-        EXPECT_NEAR(svt_aom_daala_fast_pow_neg_1_6(x), std::pow(x, -1.0 / 6.0), 1e-12 * std::pow(x, -1.0 / 6.0));
         EXPECT_NEAR(svt_aom_daala_fast_pow_neg_1_3(x), std::pow(x, -1.0 / 3.0), 1e-12 * std::pow(x, -1.0 / 3.0));
     }
 }

@@ -28,6 +28,8 @@
 #define OD_DIST_LP_INV (1.0 / (OD_DIST_LP_NORM * OD_DIST_LP_NORM * OD_DIST_LP_NORM * OD_DIST_LP_NORM))
 #define OD_CAL_ACT_SQ (1.95 * 1.95)
 #define OD_CAL_NOACT_SQ (1.62 * 1.62)
+#define OD_MD_GAIN (0.6915f) // calibrated to match y_sse median across 4-clip CRF 30 probe
+#define OD_CAL_MD_SQ ((double)OD_MD_GAIN * OD_CAL_ACT_SQ)
 
 static inline uint32_t od_compute_var_4x4_u16(const uint16_t* x, uint32_t stride) {
     int sum = 0;
@@ -235,51 +237,6 @@ void svt_aom_od_compute_var_and_dist_8x8_c(const uint16_t* x, uint32_t x_stride,
     *sum_e_lp_sq = od_sum_sq_8x8(e_lp, e_lp_stride);
 }
 
-static const double k_pow_neg_1_6_exp[29] = {
-    1.5874010519681994, 1.4142135623730951, 1.2599210498948732, 1.122462048309373,
-    1, 0.89089871814033927, 0.79370052598409979, 0.70710678118654757,
-    0.6299605249474366, 0.56123102415468651, 0.5, 0.44544935907016969,
-    0.3968502629920499, 0.35355339059327379, 0.3149802624737183, 0.28061551207734325,
-    0.25, 0.22272467953508485, 0.19842513149602498, 0.17677669529663689,
-    0.15749013123685915, 0.14030775603867165, 0.125, 0.11136233976754242,
-    0.099212565748012488, 0.088388347648318447, 0.078745065618429574, 0.070153878019335827,
-    0.0625,
-};
-static const double k_pow_neg_1_6_man[129] = {
-    1, 0.99870381736431069, 0.99741930464517525, 0.99614626821031782,
-    0.99488451908746955, 0.99363387281791626, 0.99239414931571135, 0.9911651727322931,
-    0.98994677132626141, 0.98873877733808024, 0.9875410268694863, 0.98635335976739313,
-    0.9851756195120922, 0.98400765310956417, 0.98284931098771877, 0.98170044689639491,
-    0.98056091781096, 0.979430583839353, 0.97830930813242756, 0.97719695679745477,
-    0.97609339881465418, 0.97499850595662796, 0.97391215271057696, 0.97283421620318589,
-    0.97176457612806966, 0.97070311467567538, 0.96964971646554332, 0.96860426848083159,
-    0.96756666000501512, 0.96653678256067399, 0.96551452985028785, 0.96449979769896022,
-    0.96349248399899612, 0.96249248865626402, 0.96149971353827224, 0.96051406242389537,
-    0.95953544095468901, 0.95856375658773263, 0.95759891854994383, 0.95664083779380982,
-    0.95568942695448322, 0.95474460030819364, 0.95380627373192572, 0.95287436466431852,
-    0.95194879206774219, 0.9510294763915107, 0.9501163395361889, 0.9492093048189556,
-    0.94830829693998686, 0.94741324194982235, 0.94652406721768056, 0.94564070140069223,
-    0.9447630744140173, 0.94389111740181808, 0.94302476270905744, 0.94216394385409619,
-    0.94130859550206014, 0.94045865343895396, 0.93961405454649538, 0.93877473677764556,
-    0.93794063913281478, 0.93711170163671842, 0.93628786531586539, 0.9354690721766552,
-    0.93465526518406716, 0.93384638824092026, 0.9330423861676872, 0.93224320468284416,
-    0.93144879038373984, 0.93065909072796715, 0.92987405401522194, 0.92909362936963413,
-    0.92831776672255584, 0.92754641679579286, 0.92677953108526667, 0.92601706184509158,
-    0.92525896207205793, 0.92450518549050542, 0.92375568653757778, 0.92301042034884573,
-    0.92226934274428762, 0.92153241021461796, 0.92079957990795214, 0.92007080961679921,
-    0.9193460577653717, 0.91862528339720395, 0.91790844616306999, 0.91719550630919278,
-    0.91648642466573504, 0.91578116263556597, 0.91507968218329327, 0.91438194582455534,
-    0.91368791661556559, 0.91299755814290073, 0.91231083451352801, 0.91162771034506374,
-    0.91094815075625657, 0.91027212135768998, 0.90959958824269815, 0.9089305179784879,
-    0.90826487759746355, 0.90760263458874635, 0.90694375688988615, 0.90628821287875794,
-    0.90563597136563956, 0.90498700158546497, 0.90434127319024959, 0.90369875624168172,
-    0.90305942120387694, 0.90242323893629073, 0.90179018068678451, 0.90116021808484315,
-    0.90053332313493728, 0.89990946821002948, 0.89928862604521831, 0.89867076973151849,
-    0.89805587270977216, 0.89744390876468971, 0.89683485201901569, 0.89622867692781605,
-    0.89562535827288614, 0.89502487115727369, 0.89442719099991586, 0.89383229353038651,
-    0.89324015478375163, 0.8926507510955296, 0.89206405909675468, 0.89148005570914002,
-    0.89089871814033927,
-};
 static const double k_pow_neg_1_3_exp[29] = {
     2.5198420997897464, 2, 1.5874010519681994, 1.2599210498948732,
     1, 0.79370052598409979, 0.6299605249474366, 0.5,
@@ -326,8 +283,7 @@ static const double k_pow_neg_1_3_man[129] = {
     0.79370052598409979,
 };
 
-static inline double daala_fast_pow_lut(double x, const double exp_tbl[29], const double man_tbl[129],
-                                        double fallback_exp) {
+double svt_aom_daala_fast_pow_neg_1_3(double x) {
     uint64_t bits;
     memcpy(&bits, &x, sizeof(bits));
     const int e = (int)((bits >> 52) & 0x7FFu) - 1023;
@@ -335,18 +291,10 @@ static inline double daala_fast_pow_lut(double x, const double exp_tbl[29], cons
         const uint64_t mant = bits & ((1ULL << 52) - 1ULL);
         const uint32_t idx  = (uint32_t)(mant >> (52 - 7));
         const double   frac = (double)(mant & ((1ULL << (52 - 7)) - 1ULL)) * (1.0 / (double)(1ULL << (52 - 7)));
-        const double   m0   = man_tbl[idx];
-        return exp_tbl[e + 4] * (m0 + frac * (man_tbl[idx + 1] - m0));
+        const double   m0   = k_pow_neg_1_3_man[idx];
+        return k_pow_neg_1_3_exp[e + 4] * (m0 + frac * (k_pow_neg_1_3_man[idx + 1] - m0));
     }
-    return pow(x, fallback_exp);
-}
-
-double svt_aom_daala_fast_pow_neg_1_6(double x) {
-    return daala_fast_pow_lut(x, k_pow_neg_1_6_exp, k_pow_neg_1_6_man, -1.0 / 6.0);
-}
-
-double svt_aom_daala_fast_pow_neg_1_3(double x) {
-    return daala_fast_pow_lut(x, k_pow_neg_1_3_exp, k_pow_neg_1_3_man, -1.0 / 3.0);
+    return pow(x, -1.0 / 3.0);
 }
 
 static inline void daala_sqrt9(const double in[9], double out[9]) {
@@ -405,16 +353,12 @@ static inline double daala_vardist_from_cached(const DaalaSourceTile* tile, cons
 }
 
 static inline void daala_populate_src_tile(DaalaSourceTile* tile, const uint32_t vx[9]) {
-    double mean_var = 0.0;
     double dvx[9];
     for (int k = 0; k < 9; k++) {
         tile->vx[k] = vx[k];
         dvx[k]      = (double)vx[k];
-        mean_var += 1.0 / (1.0 + dvx[k]);
     }
     daala_sqrt9(dvx, tile->sqrt_vx);
-    const double var_stat = 9.0 / mean_var;
-    tile->act_sq          = OD_CAL_ACT_SQ * svt_aom_daala_fast_pow_neg_1_6(0.25 + var_stat);
 }
 
 static double daala_activity_qscale(int qindex) {
@@ -423,7 +367,7 @@ static double daala_activity_qscale(int qindex) {
 }
 
 static double daala_tile_score_uncached(const uint32_t varx_arr[9], const uint32_t vary_arr[9], uint64_t sum_e_lp_sq,
-                                        int activity_masking, int soft_md) {
+                                        int activity_masking) {
     uint32_t min_var  = UINT_MAX;
     double   mean_var = 0.0;
     for (int k = 0; k < 9; k++) {
@@ -435,12 +379,16 @@ static double daala_tile_score_uncached(const uint32_t varx_arr[9], const uint32
     double       act_sq;
     if (activity_masking) {
         const double var_stat = 9.0 / mean_var;
-        act_sq = OD_CAL_ACT_SQ * (soft_md ? svt_aom_daala_fast_pow_neg_1_6(0.25 + var_stat)
-                                          : svt_aom_daala_fast_pow_neg_1_3(0.25 + var_stat));
+        act_sq                = OD_CAL_ACT_SQ * svt_aom_daala_fast_pow_neg_1_3(0.25 + var_stat);
     } else {
         act_sq = OD_CAL_NOACT_SQ * svt_aom_daala_fast_pow_neg_1_3(0.25 + (double)min_var);
     }
     return act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + vardist);
+}
+
+static inline double daala_tile_score_md_uncached(const uint32_t varx_arr[9], const uint32_t vary_arr[9],
+                                                  uint64_t sum_e_lp_sq) {
+    return OD_CAL_MD_SQ * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_vars(varx_arr, vary_arr));
 }
 
 double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking) {
@@ -467,7 +415,7 @@ double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_
                                                 varx_arr,
                                                 vary_arr,
                                                 &sum_e_lp_sq);
-            sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, activity_masking, 0);
+            sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, activity_masking);
         }
     }
 
@@ -505,7 +453,7 @@ double svt_aom_od_compute_dist_md_cached(uint16_t* x, uint16_t* y, int bsize_w, 
                 const DaalaSourceTile* tile = &src_cache->tiles[tidx];
                 svt_aom_od_compute_var_y_and_dist_8x8(
                     &y[i * bsize_w + j], bsize_w, &e_lp[i * bsize_w + j], bsize_w, vary_arr, &sum_e_lp_sq);
-                sum += tile->act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
+                sum += OD_CAL_MD_SQ * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
             } else {
                 uint32_t varx_arr[9];
                 svt_aom_od_compute_var_and_dist_8x8(&x[i * bsize_w + j],
@@ -520,9 +468,10 @@ double svt_aom_od_compute_dist_md_cached(uint16_t* x, uint16_t* y, int bsize_w, 
                 if (populate) {
                     DaalaSourceTile* tile = &src_cache->tiles[tidx];
                     daala_populate_src_tile(tile, varx_arr);
-                    sum += tile->act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
+                    sum += OD_CAL_MD_SQ *
+                        ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
                 } else {
-                    sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, 1, 1);
+                    sum += daala_tile_score_md_uncached(varx_arr, vary_arr, sum_e_lp_sq);
                 }
             }
         }
@@ -563,16 +512,17 @@ double svt_aom_od_compute_dist_md_u8_strided(const uint8_t* x, uint32_t x_stride
                 &y[i * y_stride + j], y_stride, &e_lp[i * bsize_w + j], bsize_w, vary_arr, &sum_e_lp_sq);
             if (use_cache) {
                 const DaalaSourceTile* tile = &src_cache->tiles[tidx];
-                sum += tile->act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
+                sum += OD_CAL_MD_SQ * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
             } else {
                 uint32_t varx_arr[9];
                 svt_aom_od_compute_var_8x8_u8(&x[i * x_stride + j], x_stride, varx_arr);
                 if (populate) {
                     DaalaSourceTile* tile = &src_cache->tiles[tidx];
                     daala_populate_src_tile(tile, varx_arr);
-                    sum += tile->act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
+                    sum += OD_CAL_MD_SQ *
+                        ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
                 } else {
-                    sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, 1, 1);
+                    sum += daala_tile_score_md_uncached(varx_arr, vary_arr, sum_e_lp_sq);
                 }
             }
         }
@@ -610,16 +560,17 @@ double svt_aom_od_compute_dist_md_u10_strided(const uint16_t* x, uint32_t x_stri
                 &y[i * y_stride + j], y_stride, &e_lp[i * bsize_w + j], bsize_w, vary_arr, &sum_e_lp_sq);
             if (use_cache) {
                 const DaalaSourceTile* tile = &src_cache->tiles[tidx];
-                sum += tile->act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
+                sum += OD_CAL_MD_SQ * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
             } else {
                 uint32_t varx_arr[9];
                 svt_aom_od_compute_var_8x8_u10(&x[i * x_stride + j], x_stride, varx_arr);
                 if (populate) {
                     DaalaSourceTile* tile = &src_cache->tiles[tidx];
                     daala_populate_src_tile(tile, varx_arr);
-                    sum += tile->act_sq * ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
+                    sum += OD_CAL_MD_SQ *
+                        ((double)sum_e_lp_sq * OD_DIST_LP_INV + daala_vardist_from_cached(tile, vary_arr));
                 } else {
-                    sum += daala_tile_score_uncached(varx_arr, vary_arr, sum_e_lp_sq, 1, 1);
+                    sum += daala_tile_score_md_uncached(varx_arr, vary_arr, sum_e_lp_sq);
                 }
             }
         }
