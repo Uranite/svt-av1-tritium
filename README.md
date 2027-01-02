@@ -55,7 +55,7 @@ Semicolon-separated stage chain (`pre=`, `search=`, `comp=`, `super`, `super_com
 
 - `--enable-daala` *0 to 2*
 
-Enables the Daala perceptual distortion metric, which uses spatial low-pass filtering and local 4×4 variance masking to better preserve fine textures and grain.
+Enables the Daala perceptual distortion metric, combining spatial low-pass error and local 4×4 contrast mismatch to better preserve textures and grain.
 
 - **0**: off
 - **1**: CDEF
