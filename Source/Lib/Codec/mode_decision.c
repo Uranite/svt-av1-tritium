@@ -4152,46 +4152,127 @@ uint64_t svt_spatial_full_distortion_ssim_kernel(uint8_t* input, uint32_t input_
     return total_distortion;
 }
 
+uint64_t svt_aom_daala_to_md_scale(uint64_t dist) {
+    return dist << 4;
+}
+
+static double svt_daala_rect_dist(const uint8_t* input, uint32_t input_offset, uint32_t input_stride,
+                                  const uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
+                                  uint32_t area_width, uint32_t area_height, uint32_t bit_depth, int32_t qindex,
+                                  int activity_masking, bool soft_md) {
+    const uint32_t calc_width  = (area_width + 7) & ~7u;
+    const uint32_t calc_height = (area_height + 7) & ~7u;
+    const uint32_t coeff_shift = bit_depth > 8 ? bit_depth - 8 : 0;
+
+    assert(calc_width >= 8 && calc_height >= 8);
+    assert((uint64_t)calc_width * calc_height <= MAX_TX_SQUARE);
+    if ((uint64_t)calc_width * calc_height > MAX_TX_SQUARE) {
+        return 0.0;
+    }
+
+    DECLARE_ALIGNED(16, uint16_t, input_16bit[MAX_TX_SQUARE]);
+    DECLARE_ALIGNED(16, uint16_t, recon_16bit[MAX_TX_SQUARE]);
+
+    if (bit_depth == 8) {
+        for (uint32_t i = 0; i < area_height; i++) {
+            const uint8_t* src_row = input + input_offset + i * input_stride;
+            const uint8_t* rec_row = recon + recon_offset + i * recon_stride;
+            uint16_t*      dst_src = input_16bit + i * calc_width;
+            uint16_t*      dst_rec = recon_16bit + i * calc_width;
+            for (uint32_t j = 0; j < area_width; j++) {
+                dst_src[j] = src_row[j];
+                dst_rec[j] = rec_row[j];
+            }
+            for (uint32_t j = area_width; j < calc_width; j++) {
+                dst_src[j] = dst_src[area_width - 1];
+                dst_rec[j] = dst_rec[area_width - 1];
+            }
+        }
+        for (uint32_t i = area_height; i < calc_height; i++) {
+            const uint16_t* last_src = input_16bit + (area_height - 1) * calc_width;
+            const uint16_t* last_rec = recon_16bit + (area_height - 1) * calc_width;
+            memcpy(input_16bit + i * calc_width, last_src, calc_width * sizeof(uint16_t));
+            memcpy(recon_16bit + i * calc_width, last_rec, calc_width * sizeof(uint16_t));
+        }
+    } else {
+        const uint16_t* input16 = (const uint16_t*)input + input_offset;
+        const uint16_t* recon16 = (const uint16_t*)recon + recon_offset;
+        for (uint32_t i = 0; i < area_height; i++) {
+            const uint16_t* src_row = input16 + i * input_stride;
+            const uint16_t* rec_row = recon16 + i * recon_stride;
+            uint16_t*       dst_src = input_16bit + i * calc_width;
+            uint16_t*       dst_rec = recon_16bit + i * calc_width;
+            for (uint32_t j = 0; j < area_width; j++) {
+                dst_src[j] = src_row[j] >> coeff_shift;
+                dst_rec[j] = rec_row[j] >> coeff_shift;
+            }
+            for (uint32_t j = area_width; j < calc_width; j++) {
+                dst_src[j] = dst_src[area_width - 1];
+                dst_rec[j] = dst_rec[area_width - 1];
+            }
+        }
+        for (uint32_t i = area_height; i < calc_height; i++) {
+            const uint16_t* last_src = input_16bit + (area_height - 1) * calc_width;
+            const uint16_t* last_rec = recon_16bit + (area_height - 1) * calc_width;
+            memcpy(input_16bit + i * calc_width, last_src, calc_width * sizeof(uint16_t));
+            memcpy(recon_16bit + i * calc_width, last_rec, calc_width * sizeof(uint16_t));
+        }
+    }
+
+    double dist = soft_md
+        ? svt_aom_od_compute_dist_md(input_16bit, recon_16bit, calc_width, calc_height)
+        : svt_aom_od_compute_dist(input_16bit, recon_16bit, calc_width, calc_height, qindex, activity_masking);
+    dist *= (double)((uint64_t)area_width * area_height) / (double)((uint64_t)calc_width * calc_height);
+    return dist;
+}
+
+static uint64_t svt_spatial_daala_impl(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
+                                       uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
+                                       uint32_t area_width, uint32_t area_height, uint32_t bit_depth,
+                                       int32_t qindex, int activity_masking, bool soft_md) {
+    if (area_width == 0 || area_height == 0) {
+        return 0;
+    }
+
+    const uint32_t tile_size = MAX_TX_SIZE;
+    double         total     = 0.0;
+    for (uint32_t y = 0; y < area_height; y += tile_size) {
+        const uint32_t tile_h = area_height - y < tile_size ? area_height - y : tile_size;
+        for (uint32_t x = 0; x < area_width; x += tile_size) {
+            const uint32_t tile_w = area_width - x < tile_size ? area_width - x : tile_size;
+            total += svt_daala_rect_dist(input,
+                                         input_offset + y * input_stride + x,
+                                         input_stride,
+                                         recon,
+                                         recon_offset + y * recon_stride + x,
+                                         recon_stride,
+                                         tile_w,
+                                         tile_h,
+                                         bit_depth,
+                                         qindex,
+                                         activity_masking,
+                                         soft_md);
+        }
+    }
+
+    uint64_t total_distortion = (uint64_t)total;
+    if (bit_depth > 8) {
+        total_distortion <<= 2 * (bit_depth - 8);
+    }
+    return total_distortion;
+}
+
 uint64_t svt_spatial_full_distortion_daala_kernel(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
                                                   uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
                                                   uint32_t area_width, uint32_t area_height, uint32_t bit_depth,
                                                   int32_t qindex, int activity_masking) {
-    uint64_t total_distortion = 0;
+    return svt_spatial_daala_impl(input, input_offset, input_stride, recon, recon_offset, recon_stride,
+                                  area_width, area_height, bit_depth, qindex, activity_masking, false);
+}
 
-    // Need to convert 8-bit to 16-bit for DAALA dist function, or pad if area < 8x8
-    DECLARE_ALIGNED(16, uint16_t, input_16bit[MAX_TX_SQUARE]);
-    DECLARE_ALIGNED(16, uint16_t, recon_16bit[MAX_TX_SQUARE]);
-
-    // Zero-initialize to ensure determinism for padded areas
-    svt_memset(input_16bit, 0, sizeof(input_16bit));
-    svt_memset(recon_16bit, 0, sizeof(recon_16bit));
-
-    // DAALA dist function requires at least 8x8 blocks and multiples of 8.
-    // If the area is smaller than 8, we pad it to 8.
-    uint32_t calc_width  = area_width < 8 ? 8 : area_width;
-    uint32_t calc_height = area_height < 8 ? 8 : area_height;
-
-    if (bit_depth == 8) {
-        for (uint32_t i = 0; i < area_height; i++) {
-            for (uint32_t j = 0; j < area_width; j++) {
-                input_16bit[i * calc_width + j] = input[input_offset + i * input_stride + j];
-                recon_16bit[i * calc_width + j] = recon[recon_offset + i * recon_stride + j];
-            }
-        }
-    } else {
-        uint32_t        coeff_shift = bit_depth - 8;
-        const uint16_t* input16     = (uint16_t*)input + input_offset;
-        const uint16_t* recon16     = (uint16_t*)recon + recon_offset;
-        for (uint32_t i = 0; i < area_height; i++) {
-            for (uint32_t j = 0; j < area_width; j++) {
-                input_16bit[i * calc_width + j] = input16[i * input_stride + j] >> coeff_shift;
-                recon_16bit[i * calc_width + j] = recon16[i * recon_stride + j] >> coeff_shift;
-            }
-        }
-    }
-
-    total_distortion = (uint64_t)svt_aom_od_compute_dist(
-        input_16bit, recon_16bit, calc_width, calc_height, qindex, activity_masking);
-
-    return total_distortion;
+uint64_t svt_spatial_full_distortion_daala_md_kernel(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
+                                                     uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
+                                                     uint32_t area_width, uint32_t area_height, uint32_t bit_depth) {
+    return svt_spatial_daala_impl(input, input_offset, input_stride, recon, recon_offset, recon_stride,
+                                  area_width, area_height, bit_depth, 0, 1, true);
 }

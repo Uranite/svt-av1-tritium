@@ -48,8 +48,9 @@ typedef struct {
     const uint8_t* src_buffer;
     int32_t        src_stride;
 
-    // sse and bits are initialised by reset_rsc in search_rest_type
+    // sse, metric and bits are initialised by reset_rsc in search_rest_type
     int64_t sse;
+    int64_t metric;
     int64_t bits;
     // Previous filter coefficients for coding cost estimation.
     SgrprojInfo sgrproj;
@@ -59,8 +60,30 @@ typedef struct {
 static void reset_rsc(RestSearchCtxt* rsc) {
     set_default_sgrproj(&rsc->sgrproj);
     set_default_wiener(&rsc->wiener);
-    rsc->sse  = 0;
-    rsc->bits = 0;
+    rsc->sse    = 0;
+    rsc->metric = 0;
+    rsc->bits   = 0;
+}
+
+static inline bool restoration_daala_active(const RestSearchCtxt* rsc) {
+    return rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 && rsc->plane == 0;
+}
+
+static inline int64_t restoration_distortion(const RestSearchCtxt* rsc, const RestUnitSearchInfo* rusi,
+                                             RestorationType rtype) {
+    if (restoration_daala_active(rsc)) {
+        const int64_t dist = rusi->daala[rtype];
+        if (dist >= 0 && dist != INT64_MAX) {
+            return dist;
+        }
+    }
+    return rusi->sse[rtype];
+}
+
+static inline void restoration_add_metric(RestSearchCtxt* rsc, int64_t dist) {
+    if (dist >= 0 && dist != INT64_MAX && rsc->metric <= INT64_MAX - dist) {
+        rsc->metric += dist;
+    }
 }
 
 static void init_rsc_seg(Yv12BufferConfig* org_fts, const Yv12BufferConfig* src, Av1Common* cm, const Macroblock* x,
@@ -132,9 +155,6 @@ static uint64_t daala_restoration_unit(const RestSearchCtxt* rsc, const Restorat
         }
     }
 
-    if (highbd) {
-        total_daala <<= 4;
-    }
     (void)is_uv;
     return total_daala;
 }
@@ -1185,10 +1205,7 @@ static void search_switchable(const RestorationTileLimits* limits, const Av1Pixe
                 continue;
             }
         }
-        const int64_t sse  = rusi->sse[r];
-        const int64_t dist = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 && rsc->plane == 0)
-            ? rusi->daala[r]
-            : sse;
+        const int64_t dist = restoration_distortion(rsc, rusi, r);
         int64_t       coeff_pcost = 0;
         switch (r) {
         case RESTORE_NONE:
@@ -1217,6 +1234,7 @@ static void search_switchable(const RestorationTileLimits* limits, const Av1Pixe
     rusi->best_rtype[RESTORE_SWITCHABLE - 1] = best_rtype;
 
     rsc->sse += rusi->sse[best_rtype];
+    restoration_add_metric(rsc, restoration_distortion(rsc, rusi, best_rtype));
     rsc->bits += best_bits;
     if (best_rtype == RESTORE_WIENER) {
         rsc->wiener = rusi->wiener;
@@ -1310,14 +1328,8 @@ static void search_sgrproj_finish(const RestorationTileLimits* limits, const Av1
     const int64_t bits_sgr  = x->sgrproj_restore_cost[1] +
         (count_sgrproj_bits(&rusi->sgrproj, &rsc->sgrproj) << AV1_PROB_COST_SHIFT);
 
-    const int64_t dist_none = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
-                               rsc->plane == 0)
-        ? rusi->daala[RESTORE_NONE]
-        : rusi->sse[RESTORE_NONE];
-    const int64_t dist_sgr  = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
-                               rsc->plane == 0)
-        ? rusi->daala[RESTORE_SGRPROJ]
-        : rusi->sse[RESTORE_SGRPROJ];
+    const int64_t dist_none = restoration_distortion(rsc, rusi, RESTORE_NONE);
+    const int64_t dist_sgr  = restoration_distortion(rsc, rusi, RESTORE_SGRPROJ);
 
     double cost_none = RDCOST_DBL(x->rdmult, bits_none >> 4, dist_none);
     double cost_sgr  = RDCOST_DBL(x->rdmult, bits_sgr >> 4, dist_sgr);
@@ -1326,6 +1338,7 @@ static void search_sgrproj_finish(const RestorationTileLimits* limits, const Av1
     rusi->best_rtype[RESTORE_SGRPROJ - 1] = rtype;
 
     rsc->sse += rusi->sse[rtype];
+    restoration_add_metric(rsc, restoration_distortion(rsc, rusi, rtype));
     rsc->bits += (cost_sgr < cost_none) ? bits_sgr : bits_none;
     if (cost_sgr < cost_none) {
         rsc->sgrproj = rusi->sgrproj;
@@ -1440,8 +1453,10 @@ static void search_wiener_finish(const RestorationTileLimits* limits, const Av1P
     if (rusi->sse[RESTORE_WIENER] == INT64_MAX) {
         rsc->bits += bits_none;
         rsc->sse += rusi->sse[RESTORE_NONE];
+        restoration_add_metric(rsc, restoration_distortion(rsc, rusi, RESTORE_NONE));
         rusi->best_rtype[RESTORE_NONE] = RESTORE_NONE;
         rusi->sse[RESTORE_WIENER]      = INT64_MAX;
+        rusi->daala[RESTORE_WIENER]    = INT64_MAX;
         return;
     }
 
@@ -1450,14 +1465,8 @@ static void search_wiener_finish(const RestorationTileLimits* limits, const Av1P
     const int64_t bits_wiener = x->wiener_restore_cost[1] +
         (count_wiener_bits(wiener_win, &rusi->wiener, &rsc->wiener) << AV1_PROB_COST_SHIFT);
 
-    const int64_t dist_none   = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
-                                 rsc->plane == 0)
-        ? rusi->daala[RESTORE_NONE]
-        : rusi->sse[RESTORE_NONE];
-    const int64_t dist_wiener = (rsc->cm->child_pcs->scs->static_config.enable_daala_filtering >= 1 &&
-                                 rsc->plane == 0)
-        ? rusi->daala[RESTORE_WIENER]
-        : rusi->sse[RESTORE_WIENER];
+    const int64_t dist_none   = restoration_distortion(rsc, rusi, RESTORE_NONE);
+    const int64_t dist_wiener = restoration_distortion(rsc, rusi, RESTORE_WIENER);
     double        cost_none   = RDCOST_DBL(x->rdmult, bits_none >> 4, dist_none);
     double        cost_wiener = RDCOST_DBL(x->rdmult, bits_wiener >> 4, dist_wiener);
 
@@ -1465,6 +1474,7 @@ static void search_wiener_finish(const RestorationTileLimits* limits, const Av1P
     rusi->best_rtype[RESTORE_NONE] = rtype;
 
     rsc->sse += rusi->sse[rtype];
+    restoration_add_metric(rsc, restoration_distortion(rsc, rusi, rtype));
     rsc->bits += (cost_wiener < cost_none) ? bits_wiener : bits_none;
     if (cost_wiener < cost_none) {
         rsc->wiener = rusi->wiener;
@@ -1502,6 +1512,7 @@ static void search_norestore_finish(const RestorationTileLimits* limits, const A
     rusi->daala[RESTORE_NONE] = rsc->rusi_pic[rest_unit_idx].daala[RESTORE_NONE];
 
     rsc->sse += rusi->sse[RESTORE_NONE];
+    restoration_add_metric(rsc, restoration_distortion(rsc, rusi, RESTORE_NONE));
 }
 
 /* Get the cost/SSE/rate for the entire frame associated with using the passed restoration filter type. */
@@ -1515,7 +1526,7 @@ static double search_rest_type_finish(RestSearchCtxt* rsc, RestorationType rtype
 
     svt_aom_foreach_rest_unit_in_frame(rsc->cm, rsc->plane, funs[rtype], rsc, 1, 1, 0);
 
-    return RDCOST_DBL(rsc->x->rdmult, rsc->bits >> 4, rsc->sse);
+    return RDCOST_DBL(rsc->x->rdmult, rsc->bits >> 4, rsc->metric);
 }
 
 /* Search the available type of restoration filters: OFF, Wiener, and self-guided.

@@ -422,13 +422,13 @@ EbErrorType svt_av1_verify_settings(SequenceControlSet* scs) {
         return_error = EB_ErrorBadParameter;
     }
 
-    if (config->enable_daala_rd > 1) {
-        SVT_ERROR("Invalid enable-daala-rd flag [0-1], your input: %d\n", config->enable_daala_rd);
+    if (config->enable_daala > 2) {
+        SVT_ERROR("Invalid enable-daala flag [0-2], your input: %d\n", config->enable_daala);
         return_error = EB_ErrorBadParameter;
     }
 
-    if (config->enable_daala_filtering > 3) {
-        SVT_ERROR("Invalid enable-daala-filtering [0-3], your input: %d\n", config->enable_daala_filtering);
+    if (config->enable_daala_filtering > 1) {
+        SVT_ERROR("Invalid enable-daala-filtering [0-1], your input: %d\n", config->enable_daala_filtering);
         return_error = EB_ErrorBadParameter;
     }
 
@@ -1484,7 +1484,6 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->num_zones                = 0;
     config_ptr->alt_dlf                  = 0;
     config_ptr->enable_daala             = 0;
-    config_ptr->enable_daala_rd          = 0;
     config_ptr->enable_daala_filtering   = 0;
     config_ptr->low_memory               = 0;
     config_ptr->hide_banner              = false;
@@ -1867,6 +1866,10 @@ void svt_av1_print_lib_params(SequenceControlSet* scs) {
 
         if (config->enable_daala) {
             SVT_INFO("SVT [config]: Daala Dist Level \t\t\t\t\t\t: %d\n", config->enable_daala);
+        }
+
+        if (config->enable_daala_filtering) {
+            SVT_INFO("SVT [config]: Daala Filtering Level \t\t\t\t\t: %d\n", config->enable_daala_filtering);
         }
     }
 #if DEBUG_BUFFERS
@@ -3171,7 +3174,6 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         {"cdef-scaling", &config_struct->cdef_scaling},
         {"enable-alt-dlf", &config_struct->alt_dlf},
         {"enable-daala", &config_struct->enable_daala},
-        {"enable-daala-rd", &config_struct->enable_daala_rd},
         {"enable-daala-filtering", &config_struct->enable_daala_filtering},
         {"low-memory", &config_struct->low_memory},
     };

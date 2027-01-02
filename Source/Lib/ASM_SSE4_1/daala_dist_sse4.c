@@ -19,20 +19,23 @@
 void svt_aom_od_compute_diff_and_filter_h_sse4_1(const uint16_t* x, uint32_t x_stride, const uint16_t* y,
                                                  uint32_t y_stride, int32_t* tmp, uint32_t tmp_stride, uint32_t width,
                                                  uint32_t height) {
+    if (width < 2) {
+        return;
+    }
     for (uint32_t i = 0; i < height; i++) {
         const uint16_t* row_x   = x + i * x_stride;
         const uint16_t* row_y   = y + i * y_stride;
         int32_t*        row_tmp = tmp + i * tmp_stride;
 
-        // Padded buffer to simplify shifts and boundary handling
         DECLARE_ALIGNED(16, int16_t, e[258]);
-
+        e[0]      = 0;
+        e[width + 1] = 0;
         for (uint32_t j = 0; j < width; j++) {
             e[j + 1] = (int16_t)row_x[j] - (int16_t)row_y[j];
         }
 
-        // Apply filter to middle elements using SSE
-        for (uint32_t j = 0; j < width; j += 8) {
+        uint32_t j = 0;
+        for (; j + 8 <= width; j += 8) {
             __m128i prev = _mm_loadu_si128((const __m128i*)&e[j]);
             __m128i curr = _mm_loadu_si128((const __m128i*)&e[j + 1]);
             __m128i next = _mm_loadu_si128((const __m128i*)&e[j + 2]);
@@ -46,8 +49,10 @@ void svt_aom_od_compute_diff_and_filter_h_sse4_1(const uint16_t* x, uint32_t x_s
             _mm_storeu_si128((__m128i*)&row_tmp[j], filtered_lo);
             _mm_storeu_si128((__m128i*)&row_tmp[j + 4], filtered_hi);
         }
+        for (; j < width; j++) {
+            row_tmp[j] = OD_DIST_LP_MID * e[j + 1] + e[j] + e[j + 2];
+        }
 
-        // Correct boundary elements
         int32_t e0 = e[1];
         int32_t e1 = e[2];
         row_tmp[0] = OD_DIST_LP_MID * e0 + 2 * e1;
@@ -60,48 +65,54 @@ void svt_aom_od_compute_diff_and_filter_h_sse4_1(const uint16_t* x, uint32_t x_s
 
 void svt_aom_od_filter_v_sse4_1(const int32_t* tmp, uint32_t tmp_stride, int32_t* e_lp, uint32_t e_lp_stride,
                                 uint32_t width, uint32_t height) {
-    // Top boundary: 5 * tmp[j] + 2 * tmp[w + j]
-    for (uint32_t j = 0; j < width; j += 4) {
-        __m128i t0 = _mm_loadu_si128((const __m128i*)&tmp[j]);
-        __m128i t1 = _mm_loadu_si128((const __m128i*)&tmp[tmp_stride + j]);
-
-        __m128i t0_5 = _mm_add_epi32(_mm_slli_epi32(t0, 2), t0);
-        __m128i t1_2 = _mm_slli_epi32(t1, 1);
-        __m128i res  = _mm_add_epi32(t0_5, t1_2);
-        _mm_storeu_si128((__m128i*)&e_lp[j], res);
+    if (width == 0 || height < 2) {
+        return;
     }
-
-    // Middle rows: 5 * tmp[i] + tmp[i-1] + tmp[i+1]
-    for (uint32_t i = 1; i < height - 1; i++) {
-        const int32_t* row_prev = tmp + (i - 1) * tmp_stride;
+    for (uint32_t i = 0; i < height; i++) {
         const int32_t* row_curr = tmp + i * tmp_stride;
-        const int32_t* row_next = tmp + (i + 1) * tmp_stride;
         int32_t*       row_lp   = e_lp + i * e_lp_stride;
-
-        for (uint32_t j = 0; j < width; j += 4) {
-            __m128i prev = _mm_loadu_si128((const __m128i*)&row_prev[j]);
-            __m128i curr = _mm_loadu_si128((const __m128i*)&row_curr[j]);
-            __m128i next = _mm_loadu_si128((const __m128i*)&row_next[j]);
-
-            __m128i curr_5 = _mm_add_epi32(_mm_slli_epi32(curr, 2), curr);
-            __m128i res    = _mm_add_epi32(_mm_add_epi32(curr_5, prev), next);
-            _mm_storeu_si128((__m128i*)&row_lp[j], res);
+        if (i == 0) {
+            const int32_t* row_next = tmp + tmp_stride;
+            uint32_t       j        = 0;
+            for (; j + 4 <= width; j += 4) {
+                __m128i t0   = _mm_loadu_si128((const __m128i*)&row_curr[j]);
+                __m128i t1   = _mm_loadu_si128((const __m128i*)&row_next[j]);
+                __m128i t0_5 = _mm_add_epi32(_mm_slli_epi32(t0, 2), t0);
+                __m128i t1_2 = _mm_slli_epi32(t1, 1);
+                _mm_storeu_si128((__m128i*)&row_lp[j], _mm_add_epi32(t0_5, t1_2));
+            }
+            for (; j < width; j++) {
+                row_lp[j] = OD_DIST_LP_MID * row_curr[j] + 2 * row_next[j];
+            }
+        } else if (i == height - 1) {
+            const int32_t* row_prev = tmp + (i - 1) * tmp_stride;
+            uint32_t       j        = 0;
+            for (; j + 4 <= width; j += 4) {
+                __m128i t0   = _mm_loadu_si128((const __m128i*)&row_curr[j]);
+                __m128i t1   = _mm_loadu_si128((const __m128i*)&row_prev[j]);
+                __m128i t0_5 = _mm_add_epi32(_mm_slli_epi32(t0, 2), t0);
+                __m128i t1_2 = _mm_slli_epi32(t1, 1);
+                _mm_storeu_si128((__m128i*)&row_lp[j], _mm_add_epi32(t0_5, t1_2));
+            }
+            for (; j < width; j++) {
+                row_lp[j] = OD_DIST_LP_MID * row_curr[j] + 2 * row_prev[j];
+            }
+        } else {
+            const int32_t* row_prev = tmp + (i - 1) * tmp_stride;
+            const int32_t* row_next = tmp + (i + 1) * tmp_stride;
+            uint32_t       j        = 0;
+            for (; j + 4 <= width; j += 4) {
+                __m128i prev   = _mm_loadu_si128((const __m128i*)&row_prev[j]);
+                __m128i curr   = _mm_loadu_si128((const __m128i*)&row_curr[j]);
+                __m128i next   = _mm_loadu_si128((const __m128i*)&row_next[j]);
+                __m128i curr_5 = _mm_add_epi32(_mm_slli_epi32(curr, 2), curr);
+                __m128i res    = _mm_add_epi32(_mm_add_epi32(curr_5, prev), next);
+                _mm_storeu_si128((__m128i*)&row_lp[j], res);
+            }
+            for (; j < width; j++) {
+                row_lp[j] = OD_DIST_LP_MID * row_curr[j] + row_prev[j] + row_next[j];
+            }
         }
-    }
-
-    // Bottom boundary: 5 * tmp[h-1] + 2 * tmp[h-2]
-    const int32_t* row_last      = tmp + (height - 1) * tmp_stride;
-    const int32_t* row_prev_last = tmp + (height - 2) * tmp_stride;
-    int32_t*       row_lp_last   = e_lp + (height - 1) * e_lp_stride;
-
-    for (uint32_t j = 0; j < width; j += 4) {
-        __m128i t_last      = _mm_loadu_si128((const __m128i*)&row_last[j]);
-        __m128i t_prev_last = _mm_loadu_si128((const __m128i*)&row_prev_last[j]);
-
-        __m128i t_last_5      = _mm_add_epi32(_mm_slli_epi32(t_last, 2), t_last);
-        __m128i t_prev_last_2 = _mm_slli_epi32(t_prev_last, 1);
-        __m128i res           = _mm_add_epi32(t_last_5, t_prev_last_2);
-        _mm_storeu_si128((__m128i*)&row_lp_last[j], res);
     }
 }
 

@@ -77,12 +77,12 @@ typedef struct ModeDecisionCandidateBuffer {
     uint64_t*   fast_cost;
     uint64_t    full_cost;
     uint64_t    full_cost_ssim;
-    uint64_t    full_cost_daala;
     uint64_t    fast_luma_rate;
     uint64_t    fast_chroma_rate;
     uint64_t    total_rate;
     uint64_t    luma_fast_dist;
     uint64_t    full_dist;
+    uint8_t     daala_dist_valid;
     uint16_t    cnt_nz_coeff;
     QuantDcData quant_dc;
     EobData     eob;
@@ -209,6 +209,10 @@ uint64_t svt_spatial_full_distortion_daala_kernel(uint8_t* input, uint32_t input
                                                   uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
                                                   uint32_t area_width, uint32_t area_height, uint32_t bit_depth,
                                                   int32_t qindex, int activity_masking);
+uint64_t svt_spatial_full_distortion_daala_md_kernel(uint8_t* input, uint32_t input_offset, uint32_t input_stride,
+                                                     uint8_t* recon, int32_t recon_offset, uint32_t recon_stride,
+                                                     uint32_t area_width, uint32_t area_height, uint32_t bit_depth);
+uint64_t svt_aom_daala_to_md_scale(uint64_t dist);
 #ifdef __cplusplus
 }
 #endif

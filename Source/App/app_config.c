@@ -276,7 +276,6 @@
 #define ZONES_TOKEN "--zones"
 #define ALT_DLF_TOKEN "--enable-alt-dlf"
 #define ENABLE_DAALA_TOKEN "--enable-daala"
-#define ENABLE_DAALA_RD_TOKEN "--enable-daala-rd"
 #define ENABLE_DAALA_FILTERING_TOKEN "--enable-daala-filtering"
 #define HIDE_BANNER_TOKEN "--hide-banner"
 
@@ -1388,9 +1387,8 @@ ConfigDescription config_entry_psychovisual[] = {
     {ALT_DLF_TOKEN,
      "Enable alternative DLF biases."
      "Default is 0 [0-3]."},
-    {ENABLE_DAALA_TOKEN, "Enable Daala distortion metric, default is 0 [0-4]"},
-    {ENABLE_DAALA_RD_TOKEN, "Enable Daala distortion in model RD curvfit, default is 0 [0-1]"},
-    {ENABLE_DAALA_FILTERING_TOKEN, "Enable Daala distortion in filtering decisions, default is 0 [0-3]"},
+    {ENABLE_DAALA_TOKEN, "Enable Daala distortion metric, default is 0 [0-2]"},
+    {ENABLE_DAALA_FILTERING_TOKEN, "Enable Daala distortion in filtering decisions, default is 0 [0-1]"},
     // Termination
     {NULL, NULL}};
 
@@ -1691,7 +1689,6 @@ ConfigEntry config_entry[] = {
 
     // Daala
     {ENABLE_DAALA_TOKEN, "EnableDaala", set_cfg_generic_token},
-    {ENABLE_DAALA_RD_TOKEN, "EnableDaalaRd", set_cfg_generic_token},
     {ENABLE_DAALA_FILTERING_TOKEN, "EnableDaalaFiltering", set_cfg_generic_token},
 
     // Termination

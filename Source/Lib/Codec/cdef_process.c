@@ -464,7 +464,7 @@ static void cdef_seg_search(CdefContext* ctx, PictureControlSet* pcs, SequenceCo
     // grids with sparse, arbitrary combined strengths even in the first pass.
     CdefSearchPlan search_plan[2];
     const int      search_count = first_pass_fs_num + default_second_pass_fs_num;
-    // Use the per-strength path for alt-CDEF because the grid only computes squared error
+    // Use the per-strength path for alt-CDEF or Daala luma: the grid only computes squared error for each strength.
     bool use_grid = is_16bit && coeff_shift == 2 && svt_cdef_search_block_10bit &&
         svt_cdef_search_block_10bit != svt_cdef_search_block_10bit_c && !alt_cdef && first_pass_fs_num >= 0 &&
         default_second_pass_fs_num >= 0 && search_count <= TOTAL_STRENGTHS;

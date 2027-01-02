@@ -1294,29 +1294,18 @@ typedef struct EbSvtAv1EncConfiguration {
     uint8_t alt_dlf;
 
     /**
-     * @brief Enable Daala distortion metric.
+     * @brief Enable Daala perceptual distortion metric.
      * 0 = OFF
      * 1 = CDEF
-     * 2 = 1 + TX Search + MDS3 Selection
-     * 3 = 2 + DCT TX
-     * 4 = 3 + MDS0 + IFS RD + OBMC
+     * 2 = 1 + TX/full-loop mode-decision replacement (TX search, MDS3, DCT TX)
      * Default is 0.
      */
     uint8_t enable_daala;
 
     /**
-     * @brief Enable Daala distortion in model RD curvfit for inter-intra mode selection.
-     * 0 = off, 1 = on
-     * Default is 0.
-     */
-    uint8_t enable_daala_rd;
-
-    /**
      * @brief Enable Daala distortion in in-loop filtering decisions.
      * 0 = disabled (default)
      * 1 = loop restoration
-     * 2 = loop restoration + temporal filtering
-     * 3 = loop restoration + temporal filtering + deblocking
      */
     uint8_t enable_daala_filtering;
 

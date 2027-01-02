@@ -53,22 +53,17 @@ Semicolon-separated stage chain (`pre=`, `search=`, `comp=`, `super`, `super_com
 
 ### From [SVT-AV1-HDR-Personalized](https://github.com/Clybius/svt-av1-hdr-personalized)
 
-- `--enable-daala` *0 to 4*
+- `--enable-daala` *0 to 2*
 
 Enables the Daala perceptual distortion metric, which uses frequency-domain masking to better preserve fine textures and grain.
 
+- **0**: off
 - **1**: CDEF
-- **2**: 1 + TX Search + MDS3 Selection
-- **3**: 2 + DCT TX
-- **4**: 3 + MDS0 + IFS RD + OBMC
+- **2**: CDEF + TX/full-loop MD replacement (TX search, MDS3, DCT TX)
 
-- `--enable-daala-rd` *0 to 1*
+- `--enable-daala-filtering` *0 to 1*
 
-Enables the Daala distortion metric in model RD curvfit decisions (inter-intra mode search and rate-distortion costs), independent of `--enable-daala`.
-
-- `--enable-daala-filtering` *0 to 3*
-
-Uses the Daala distortion metric for in-loop filtering decisions: **1** loop restoration, **2** + temporal filtering, **3** + deblocking.
+Uses the Daala distortion metric for in-loop filtering decisions: **0** off, **1** loop restoration.
 
 ### From [SVT-AV1-Essential](https://github.com/nekotrix/SVT-AV1-Essential)
 

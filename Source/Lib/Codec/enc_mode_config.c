@@ -7131,6 +7131,7 @@ void svt_aom_sig_deriv_enc_dec_common(SequenceControlSet* scs, PictureControlSet
     const bool allintra          = scs->allintra;
     const bool is_not_last_layer = !frame_is_leaf(pcs->ppcs);
     const bool is_base           = frame_is_boosted(pcs->ppcs);
+    ctx->tune_daala_level        = scs->static_config.enable_daala;
     set_block_based_depth_refinement_controls(ctx, pcs->pic_block_based_depth_refinement_level);
     if (allintra && enc_mode == ENC_M6 && ctx->depth_refinement_ctrls.mode == PD0_DEPTH_ADAPTIVE) {
         ctx->depth_refinement_ctrls.refine_min_size     = 32;
@@ -8011,8 +8012,7 @@ void svt_aom_sig_deriv_enc_dec_default(PictureControlSet* pcs, ModeDecisionConte
     }
 
     set_skip_sub_depth_ctrls(&ctx->skip_sub_depth_ctrls, skip_sub_depth_lvl);
-    ctx->tune_ssim_level  = SSIM_LVL_0;
-    ctx->tune_daala_level = pcs->scs->static_config.enable_daala;
+    ctx->tune_ssim_level = SSIM_LVL_0;
 }
 
 void svt_aom_sig_deriv_enc_dec_rtc(PictureControlSet* pcs, ModeDecisionContext* ctx) {

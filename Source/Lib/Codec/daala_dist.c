@@ -108,13 +108,17 @@ void svt_aom_od_compute_var_and_dist_8x8_c(const uint16_t* x, uint32_t x_stride,
     *sum_e_lp_sq = sum;
 }
 
-double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking) {
-    assert(bsize_w >= 8 && bsize_h >= 8);
+static double daala_activity_qscale(int qindex) {
+    return 2.2 + (1.7 - 2.2) * (qindex - 99) / (210 - 99) +
+        (qindex < 99 ? 2.5 * (qindex - 99) / 99 * (qindex - 99) / 99 : 0);
+}
+
+static double od_compute_dist_impl(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking,
+                                   double act_exp, double md_gain) {
+    assert(bsize_w >= 8 && bsize_h >= 8 && (bsize_w % 8) == 0 && (bsize_h % 8) == 0);
 
     DECLARE_ALIGNED(16, od_coeff, tmp[MAX_TX_SQUARE]);
     DECLARE_ALIGNED(16, od_coeff, e_lp[MAX_TX_SQUARE]);
-    svt_memset(tmp, 0, sizeof(tmp));
-    svt_memset(e_lp, 0, sizeof(e_lp));
 
     svt_aom_od_compute_diff_and_filter_h(x, bsize_w, y, bsize_w, tmp, bsize_w, bsize_w, bsize_h);
     svt_aom_od_filter_v(tmp, bsize_w, e_lp, bsize_w, bsize_w, bsize_h);
@@ -156,7 +160,7 @@ double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_
                 calibration = 1.62;
                 var_stat    = min_var;
             }
-            double activity = calibration * pow(.25 + var_stat, -1. / 6);
+            double activity = calibration * pow(.25 + var_stat, act_exp);
             double sum_val  = (double)sum_e_lp_sq;
             sum_val *= 1. / (OD_DIST_LP_NORM * OD_DIST_LP_NORM * OD_DIST_LP_NORM * OD_DIST_LP_NORM);
 
@@ -164,10 +168,11 @@ double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_
         }
     }
 
-    /* Scale according to linear regression against SSE, for 8x8 blocks. */
-    if (activity_masking) {
-        sum *= 2.2 + (1.7 - 2.2) * (qindex - 99) / (210 - 99) +
-            (qindex < 99 ? 2.5 * (qindex - 99) / 99 * (qindex - 99) / 99 : 0);
+    if (md_gain > 0.0) {
+        sum *= md_gain;
+    } else if (activity_masking) {
+        /* Scale according to linear regression against SSE, for 8x8 blocks. */
+        sum *= daala_activity_qscale(qindex);
     } else {
         sum *= qindex >= 128 ? 1.4 + (0.9 - 1.4) * (qindex - 128) / (209 - 128)
             : qindex <= 43   ? 1.5 + (2.0 - 1.5) * (qindex - 43) / (16 - 43)
@@ -175,4 +180,14 @@ double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_
     }
 
     return sum;
+}
+
+double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking) {
+    return od_compute_dist_impl(x, y, bsize_w, bsize_h, qindex, activity_masking, -1. / 6., 0.0);
+}
+
+double svt_aom_od_compute_dist_md(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h) {
+    /* Softened activity exponent (-1/12) with unit gain and no qscale regression
+       for TX/full-loop MD, narrowing the smooth-vs-textured dynamic range. */
+    return od_compute_dist_impl(x, y, bsize_w, bsize_h, 0, 1, -1. / 12., 1.0);
 }

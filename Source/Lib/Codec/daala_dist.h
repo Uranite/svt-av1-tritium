@@ -21,6 +21,7 @@ extern "C" {
 typedef int32_t od_coeff;
 
 double svt_aom_od_compute_dist(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h, int qindex, int activity_masking);
+double svt_aom_od_compute_dist_md(uint16_t* x, uint16_t* y, int bsize_w, int bsize_h);
 
 #ifdef __cplusplus
 }
