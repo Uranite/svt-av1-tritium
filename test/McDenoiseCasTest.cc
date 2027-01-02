@@ -5,6 +5,7 @@
  */
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "common_dsp_rtcd.h"
@@ -32,7 +33,35 @@ static uint32_t lcg(uint32_t* s) {
     return *s;
 }
 
-TEST(McDenoiseCasTest, Avx2MatchesScalarBitExactAcrossDepthsAndWidths) {
+template <typename T>
+static void expect_near_u(const std::vector<T>& ref,
+                          const std::vector<T>& got,
+                          const std::string& ctx = "") {
+    ASSERT_EQ(ref.size(), got.size()) << ctx;
+    uint32_t max_diff = 0;
+    uint64_t sum_diff = 0;
+    size_t n_diff = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        const uint32_t a = ref[i], b = got[i];
+        const uint32_t d = a > b ? a - b : b - a;
+        if (d > 0) {
+            ++n_diff;
+            sum_diff += d;
+            if (d > max_diff) max_diff = d;
+        }
+    }
+    const double n = ref.empty() ? 1.0 : static_cast<double>(ref.size());
+    const double mean_diff = static_cast<double>(sum_diff) / n;
+    const double frac_diff = static_cast<double>(n_diff) / n;
+    EXPECT_LE(max_diff, 1u) << ctx << " max_diff=" << max_diff
+                            << " mean=" << mean_diff << " frac=" << frac_diff;
+    if (ref.size() >= 32u) {
+        EXPECT_LE(mean_diff, 0.05) << ctx << " mean=" << mean_diff;
+        EXPECT_LE(frac_diff, 0.05) << ctx << " frac=" << frac_diff;
+    }
+}
+
+TEST(McDenoiseCasTest, Avx2MatchesScalarWithin1LsbAcrossDepthsAndWidths) {
     const uint32_t widths[] = {3, 7, 15, 16, 17, 33, 64, 71};
     const uint32_t bitdepths[] = {8, 10, 12};
     const float sharps[] = {0.0f, 0.2f, 0.5f, 1.0f};
@@ -59,8 +88,10 @@ TEST(McDenoiseCasTest, Avx2MatchesScalarBitExactAcrossDepthsAndWidths) {
                     svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, sh, bd),
                               MCD_SUCCESS);
-                    EXPECT_EQ(dst_c, dst_simd)
-                        << "bd=" << bd << " w=" << w << " sh=" << sh;
+                    expect_near_u(dst_c, dst_simd,
+                                  "bd=" + std::to_string(bd) +
+                                      " w=" + std::to_string(w) +
+                                      " sh=" + std::to_string(sh));
                 }
             } else {
                 std::vector<uint16_t> src(w * h);
@@ -80,8 +111,10 @@ TEST(McDenoiseCasTest, Avx2MatchesScalarBitExactAcrossDepthsAndWidths) {
                     svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, sh, bd),
                               MCD_SUCCESS);
-                    EXPECT_EQ(dst_c, dst_simd)
-                        << "bd=" << bd << " w=" << w << " sh=" << sh;
+                    expect_near_u(dst_c, dst_simd,
+                                  "bd=" + std::to_string(bd) +
+                                      " w=" + std::to_string(w) +
+                                      " sh=" + std::to_string(sh));
                 }
             }
         }
@@ -127,7 +160,7 @@ TEST(McDenoiseCasTest, RejectsNanSharpness) {
     EXPECT_EQ(svt_mcd_cas_plane(&ps, &pd, 1.1f, 8), MCD_ERR_PARAM);
 }
 
-TEST(McDenoiseCasTest, AllSimdTiersMatchScalarBitExact) {
+TEST(McDenoiseCasTest, AllSimdTiersMatchScalarWithin1Lsb) {
     ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags flags;
@@ -174,7 +207,7 @@ TEST(McDenoiseCasTest, AllSimdTiersMatchScalarBitExact) {
                 SCOPED_TRACE(t.name);
                 svt_aom_setup_common_rtcd_internal(t.flags);
                 ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, 0.45f, bd), MCD_SUCCESS);
-                EXPECT_EQ(dc, ds);
+                expect_near_u(dc, ds, t.name);
             }
         } else {
             std::vector<uint16_t> src(w * h), dc(w * h), ds(w * h);
@@ -193,7 +226,7 @@ TEST(McDenoiseCasTest, AllSimdTiersMatchScalarBitExact) {
                 SCOPED_TRACE(t.name);
                 svt_aom_setup_common_rtcd_internal(t.flags);
                 ASSERT_EQ(svt_mcd_cas_plane(&ps, &pds, 0.45f, bd), MCD_SUCCESS);
-                EXPECT_EQ(dc, ds);
+                expect_near_u(dc, ds, t.name);
             }
         }
     }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "common_dsp_rtcd.h"
@@ -35,6 +36,34 @@ static uint32_t lcg(uint32_t* s) {
     return *s;
 }
 
+template <typename T>
+static void expect_near_u(const std::vector<T>& ref,
+                          const std::vector<T>& got,
+                          const std::string& ctx = "") {
+    ASSERT_EQ(ref.size(), got.size()) << ctx;
+    uint32_t max_diff = 0;
+    uint64_t sum_diff = 0;
+    size_t n_diff = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        const uint32_t a = ref[i], b = got[i];
+        const uint32_t d = a > b ? a - b : b - a;
+        if (d > 0) {
+            ++n_diff;
+            sum_diff += d;
+            if (d > max_diff) max_diff = d;
+        }
+    }
+    const double n = ref.empty() ? 1.0 : static_cast<double>(ref.size());
+    const double mean_diff = static_cast<double>(sum_diff) / n;
+    const double frac_diff = static_cast<double>(n_diff) / n;
+    EXPECT_LE(max_diff, 1u) << ctx << " max_diff=" << max_diff
+                            << " mean=" << mean_diff << " frac=" << frac_diff;
+    if (ref.size() >= 32u) {
+        EXPECT_LE(mean_diff, 0.05) << ctx << " mean=" << mean_diff;
+        EXPECT_LE(frac_diff, 0.05) << ctx << " frac=" << frac_diff;
+    }
+}
+
 static McdDftCfg default_dft_cfg() {
     McdDftCfg c;
     memset(&c, 0, sizeof(c));
@@ -55,7 +84,7 @@ static McdDftCfg default_dft_cfg() {
 }
 
 TEST(McDenoiseDfttestTest,
-     Avx2MatchesScalarBitExactAcrossAllFilterTypesAndSteps) {
+     Avx2MatchesScalarWithin1LsbAcrossAllFilterTypesAndSteps) {
     const uint32_t w = 37, h = 23;
     uint32_t seed = 0x55AA1234u;
 
@@ -106,9 +135,10 @@ TEST(McDenoiseDfttestTest,
         svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p8s, &p8v, 8),
                   MCD_SUCCESS);
-        EXPECT_EQ(d8_c, d8_s)
-            << "8-bit ftype=" << tc.ftype << " f0beta=" << tc.f0beta
-            << " sosize=" << tc.sosize;
+        expect_near_u(d8_c, d8_s,
+                      "8-bit ftype=" + std::to_string(tc.ftype) +
+                          " f0beta=" + std::to_string(tc.f0beta) +
+                          " sosize=" + std::to_string(tc.sosize));
 
         std::vector<uint16_t> d10_c(w * h, 0), d10_s(w * h, 0);
         McdPlane p10s{w, h, w, true, src10.data()};
@@ -120,8 +150,9 @@ TEST(McDenoiseDfttestTest,
         svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10),
                   MCD_SUCCESS);
-        EXPECT_EQ(d10_c, d10_s)
-            << "10-bit ftype=" << tc.ftype << " f0beta=" << tc.f0beta;
+        expect_near_u(d10_c, d10_s,
+                      "10-bit ftype=" + std::to_string(tc.ftype) +
+                          " f0beta=" + std::to_string(tc.f0beta));
 
         svt_mcd_dfttest_ctx_destroy(&ctx);
     }
@@ -229,7 +260,8 @@ TEST(McDenoiseDfttestTest,
         svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &ps, &pv, 8),
                   MCD_SUCCESS);
-        EXPECT_EQ(d_c, d_s) << "dim=" << w << "x" << h;
+        expect_near_u(d_c, d_s,
+                      "dim=" + std::to_string(w) + "x" + std::to_string(h));
     }
 
     svt_mcd_dfttest_ctx_destroy(&ctx);
@@ -304,7 +336,7 @@ TEST(McDenoiseDfttestTest,
     }
 }
 
-TEST(McDenoiseDfttestTest, AllSimdTiersMatchScalarBitExact) {
+TEST(McDenoiseDfttestTest, AllSimdTiersMatchScalarWithin1Lsb) {
     ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags flags;
@@ -362,15 +394,15 @@ TEST(McDenoiseDfttestTest, AllSimdTiersMatchScalarBitExact) {
                   MCD_SUCCESS);
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10),
                   MCD_SUCCESS);
-        EXPECT_EQ(c8, s8);
-        EXPECT_EQ(c10, s10);
+        expect_near_u(c8, s8, t.name);
+        expect_near_u(c10, s10, t.name);
     }
     svt_mcd_dfttest_ctx_destroy(&ctx);
     svt_aom_setup_common_rtcd_internal(hw_flags);
 }
 
 TEST(McDenoiseDfttestTest,
-     Step8Avx2MatchesScalarBitExactAcrossDepthsAndNonMod16Sizes) {
+     Step8Avx2MatchesScalarWithin1LsbAcrossDepthsAndNonMod16Sizes) {
     ScopedRtcdRestore rtcd_restore;
     const EbCpuFlags hw_flags = mcd_test_hw_cpu_flags();
     const uint32_t dims[][2] = {{29u, 21u}, {48u, 36u}, {145u, 73u}};
@@ -413,15 +445,19 @@ TEST(McDenoiseDfttestTest,
                   MCD_SUCCESS);
         ASSERT_EQ(svt_mcd_dfttest_plane_with_ctx(ctx, &p10s, &p10v, 10),
                   MCD_SUCCESS);
-        EXPECT_EQ(c8, v8) << "8-bit dim=" << w << "x" << h;
-        EXPECT_EQ(c10, v10) << "10-bit dim=" << w << "x" << h;
+        expect_near_u(c8, v8,
+                      "8-bit dim=" + std::to_string(w) + "x" +
+                          std::to_string(h));
+        expect_near_u(c10, v10,
+                      "10-bit dim=" + std::to_string(w) + "x" +
+                          std::to_string(h));
     }
 
     svt_mcd_dfttest_ctx_destroy(&ctx);
 }
 
 TEST(McDenoiseDfttestTest,
-     StreamBandMatchesScalarBitExactAcrossTiersParamsAndBands) {
+     StreamBandMatchesScalarWithin1LsbAcrossTiersParamsAndBands) {
     ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags flags;
@@ -604,17 +640,25 @@ TEST(McDenoiseDfttestTest,
                                   ctx, &ps, &pt, bd, 0u, h, lut, nullptr),
                               MCD_SUCCESS);
                     if (!hbd) {
-                        EXPECT_EQ(r8, t8) << "bd=" << bd << " " << w << "x"
-                                          << h << " sb=" << p.sbsize
-                                          << " so=" << p.sosize
-                                          << " ft=" << p.ftype
-                                          << " merge=" << p.fuse_merge;
+                        expect_near_u(r8, t8,
+                                      "bd=" + std::to_string(bd) + " " +
+                                          std::to_string(w) + "x" +
+                                          std::to_string(h) +
+                                          " sb=" + std::to_string(p.sbsize) +
+                                          " so=" + std::to_string(p.sosize) +
+                                          " ft=" + std::to_string(p.ftype) +
+                                          " merge=" +
+                                          std::to_string(p.fuse_merge));
                     } else {
-                        EXPECT_EQ(r16, t16) << "bd=" << bd << " " << w << "x"
-                                            << h << " sb=" << p.sbsize
-                                            << " so=" << p.sosize
-                                            << " ft=" << p.ftype
-                                            << " merge=" << p.fuse_merge;
+                        expect_near_u(r16, t16,
+                                      "bd=" + std::to_string(bd) + " " +
+                                          std::to_string(w) + "x" +
+                                          std::to_string(h) +
+                                          " sb=" + std::to_string(p.sbsize) +
+                                          " so=" + std::to_string(p.sosize) +
+                                          " ft=" + std::to_string(p.ftype) +
+                                          " merge=" +
+                                          std::to_string(p.fuse_merge));
                     }
                     if (h >= 3u) {
                         const uint32_t y1 = h / 2u;
@@ -630,15 +674,19 @@ TEST(McDenoiseDfttestTest,
                                       ctx, &ps, &pt, bd, y1, h, lut, nullptr),
                                   MCD_SUCCESS);
                         if (!hbd) {
-                            EXPECT_EQ(r8, t8) << "split bd=" << bd << " " << w
-                                              << "x" << h
-                                              << " sb=" << p.sbsize
-                                              << " so=" << p.sosize;
+                            expect_near_u(r8, t8,
+                                          "split bd=" + std::to_string(bd) +
+                                              " " + std::to_string(w) + "x" +
+                                              std::to_string(h) + " sb=" +
+                                              std::to_string(p.sbsize) + " so=" +
+                                              std::to_string(p.sosize));
                         } else {
-                            EXPECT_EQ(r16, t16) << "split bd=" << bd << " "
-                                                << w << "x" << h
-                                                << " sb=" << p.sbsize
-                                                << " so=" << p.sosize;
+                            expect_near_u(r16, t16,
+                                          "split bd=" + std::to_string(bd) +
+                                              " " + std::to_string(w) + "x" +
+                                              std::to_string(h) + " sb=" +
+                                              std::to_string(p.sbsize) + " so=" +
+                                              std::to_string(p.sosize));
                         }
                     }
                 }
@@ -786,7 +834,7 @@ TEST(McDenoiseDfttestTest, Non16SbsizeMatchesScalarAndRejectsShortStrideMerge) {
               MCD_SUCCESS);
     ASSERT_EQ(svt_mcd_simd_dfttest_plane_with_ctx(ctx, &ps, &pg, 8u),
               MCD_SUCCESS);
-    EXPECT_EQ(ref, got);
+    expect_near_u(ref, got, "Non16Sbsize");
     svt_mcd_dfttest_ctx_destroy(&ctx);
 
     McdPlane bad{w, h, w - 1u, false, src.data()};

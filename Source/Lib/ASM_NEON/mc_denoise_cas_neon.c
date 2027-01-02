@@ -6,7 +6,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-// NEON CAS; compiled with -ffp-contract=off (no FMA) to bit-match scalar C reference
+// NEON CAS (FMA enabled)
 #include <arm_neon.h>
 #include <stdint.h>
 #include <string.h>
@@ -39,8 +39,8 @@ static inline float32x4_t cas_sharpen_neon(int32x4_t a, int32x4_t b, int32x4_t c
 
     float32x4_t w    = vmulq_f32(amp, vsharp);
     float32x4_t sum4 = vcvtq_f32_s32(vaddq_s32(vaddq_s32(b, d), vaddq_s32(f, h)));
-    float32x4_t num  = vaddq_f32(vmulq_f32(sum4, w), vcvtq_f32_s32(e));
-    float32x4_t den  = vaddq_f32(vmulq_f32(vfour, w), vone);
+    float32x4_t num  = vfmaq_f32(vcvtq_f32_s32(e), sum4, w);
+    float32x4_t den  = vfmaq_f32(vone, vfour, w);
     return vdivq_f32(num, den);
 }
 

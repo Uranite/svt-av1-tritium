@@ -112,7 +112,7 @@ void svt_mcd_simd_tbil_mean_row_u8_neon(const uint8_t* src_top, const uint8_t* s
                     const float64x2_t vwt = vmulq_f64(vdupq_n_f64(spatial_w[widx]),
                                                       tbil_gather2_f64(diff_w_center, d0, d1));
                     wt_buf[widx]          = vwt;
-                    wsum                  = vaddq_f64(wsum, vmulq_f64(tbil_pair_f64((double)s10, (double)s11), vwt));
+                    wsum                  = vfmaq_f64(wsum, tbil_pair_f64((double)s10, (double)s11), vwt);
                     sumw                  = vaddq_f64(sumw, vwt);
                 }
             }
@@ -122,7 +122,7 @@ void svt_mcd_simd_tbil_mean_row_u8_neon(const uint8_t* src_top, const uint8_t* s
                 for (int32_t v = vstart; v < diameter; ++v, ++widx) {
                     const float64x2_t vs1 = tbil_pair_f64((double)r1[v], (double)r1[v + 1]);
                     const float64x2_t vwt = wt_buf[win - 1 - widx];
-                    wsum                  = vaddq_f64(wsum, vmulq_f64(vs1, vwt));
+                    wsum                  = vfmaq_f64(wsum, vs1, vwt);
                     sumw                  = vaddq_f64(sumw, vwt);
                 }
             }
@@ -158,7 +158,7 @@ void svt_mcd_simd_tbil_mean_row_u8_neon(const uint8_t* src_top, const uint8_t* s
                     }
                     const float64x2_t vwt = vmulq_f64(vdupq_n_f64(spatial_w[widx]),
                                                       tbil_gather2_f64(diff_w_center, d0, d1));
-                    wsum                  = vaddq_f64(wsum, vmulq_f64(tbil_pair_f64((double)s10, (double)s11), vwt));
+                    wsum                  = vfmaq_f64(wsum, tbil_pair_f64((double)s10, (double)s11), vwt);
                     sumw                  = vaddq_f64(sumw, vwt);
                 }
             }
@@ -216,7 +216,7 @@ void svt_mcd_simd_tbil_mean_row_u16_neon(const uint16_t* src_top, const uint16_t
                     const float64x2_t vwt = vmulq_f64(vdupq_n_f64(spatial_w[widx]),
                                                       tbil_gather2_f64(diff_w_center, d0, d1));
                     wt_buf[widx]          = vwt;
-                    wsum                  = vaddq_f64(wsum, vmulq_f64(tbil_pair_f64((double)s10, (double)s11), vwt));
+                    wsum                  = vfmaq_f64(wsum, tbil_pair_f64((double)s10, (double)s11), vwt);
                     sumw                  = vaddq_f64(sumw, vwt);
                 }
             }
@@ -226,7 +226,7 @@ void svt_mcd_simd_tbil_mean_row_u16_neon(const uint16_t* src_top, const uint16_t
                 for (int32_t v = vstart; v < diameter; ++v, ++widx) {
                     const float64x2_t vs1 = tbil_pair_f64((double)r1[v], (double)r1[v + 1]);
                     const float64x2_t vwt = wt_buf[win - 1 - widx];
-                    wsum                  = vaddq_f64(wsum, vmulq_f64(vs1, vwt));
+                    wsum                  = vfmaq_f64(wsum, vs1, vwt);
                     sumw                  = vaddq_f64(sumw, vwt);
                 }
             }
@@ -262,7 +262,7 @@ void svt_mcd_simd_tbil_mean_row_u16_neon(const uint16_t* src_top, const uint16_t
                     }
                     const float64x2_t vwt = vmulq_f64(vdupq_n_f64(spatial_w[widx]),
                                                       tbil_gather2_f64(diff_w_center, d0, d1));
-                    wsum                  = vaddq_f64(wsum, vmulq_f64(tbil_pair_f64((double)s10, (double)s11), vwt));
+                    wsum                  = vfmaq_f64(wsum, tbil_pair_f64((double)s10, (double)s11), vwt);
                     sumw                  = vaddq_f64(sumw, vwt);
                 }
             }

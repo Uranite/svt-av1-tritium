@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "common_dsp_rtcd.h"
@@ -34,6 +35,34 @@ static uint32_t lcg(uint32_t* s) {
     return *s;
 }
 
+template <typename T>
+static void expect_near_u(const std::vector<T>& ref,
+                          const std::vector<T>& got,
+                          const std::string& ctx = "") {
+    ASSERT_EQ(ref.size(), got.size()) << ctx;
+    uint32_t max_diff = 0;
+    uint64_t sum_diff = 0;
+    size_t n_diff = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        const uint32_t a = ref[i], b = got[i];
+        const uint32_t d = a > b ? a - b : b - a;
+        if (d > 0) {
+            ++n_diff;
+            sum_diff += d;
+            if (d > max_diff) max_diff = d;
+        }
+    }
+    const double n = ref.empty() ? 1.0 : static_cast<double>(ref.size());
+    const double mean_diff = static_cast<double>(sum_diff) / n;
+    const double frac_diff = static_cast<double>(n_diff) / n;
+    EXPECT_LE(max_diff, 1u) << ctx << " max_diff=" << max_diff
+                            << " mean=" << mean_diff << " frac=" << frac_diff;
+    if (ref.size() >= 32u) {
+        EXPECT_LE(mean_diff, 0.05) << ctx << " mean=" << mean_diff;
+        EXPECT_LE(frac_diff, 0.05) << ctx << " frac=" << frac_diff;
+    }
+}
+
 static McdTbilCfg make_cfg(int32_t diam, double sdev, double idev, double cs,
                            int32_t restype, bool d2 = false) {
     McdTbilCfg c;
@@ -52,7 +81,7 @@ static McdTbilCfg make_cfg(int32_t diam, double sdev, double idev, double cs,
     return c;
 }
 
-TEST(McDenoiseTbilateralTest, Avx2MatchesScalarBitExactAcrossModesAndDepths) {
+TEST(McDenoiseTbilateralTest, Avx2MatchesScalarWithin1LsbAcrossModesAndDepths) {
     const uint32_t widths[] = {5, 9, 13, 16, 23, 35};
     const uint32_t bitdepths[] = {8, 10, 12};
     uint32_t seed = 0x13579BDFu;
@@ -89,9 +118,11 @@ TEST(McDenoiseTbilateralTest, Avx2MatchesScalarBitExactAcrossModesAndDepths) {
                     svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds),
                               MCD_SUCCESS);
-                    EXPECT_EQ(dc, ds)
-                        << "bd=" << bd << " w=" << w << " rt=" << cfg.restype
-                        << " d2=" << cfg.d2;
+                    expect_near_u(dc, ds,
+                                  "bd=" + std::to_string(bd) +
+                                      " w=" + std::to_string(w) +
+                                      " rt=" + std::to_string(cfg.restype) +
+                                      " d2=" + std::to_string(cfg.d2));
                 } else {
                     std::vector<uint16_t> src(w * h);
                     for (size_t i = 0; i < src.size(); ++i) {
@@ -107,9 +138,11 @@ TEST(McDenoiseTbilateralTest, Avx2MatchesScalarBitExactAcrossModesAndDepths) {
                     svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds),
                               MCD_SUCCESS);
-                    EXPECT_EQ(dc, ds)
-                        << "bd=" << bd << " w=" << w << " rt=" << cfg.restype
-                        << " d2=" << cfg.d2;
+                    expect_near_u(dc, ds,
+                                  "bd=" + std::to_string(bd) +
+                                      " w=" + std::to_string(w) +
+                                      " rt=" + std::to_string(cfg.restype) +
+                                      " d2=" + std::to_string(cfg.d2));
                 }
             }
             svt_mcd_tbil_ctx_destroy(&ctx);
@@ -186,7 +219,7 @@ TEST(McDenoiseTbilateralTest, CwMedianUsesZeroDiffWeightAndValidatesParams) {
     EXPECT_EQ(svt_mcd_tbil_ctx_create(&c, 8, &bad), MCD_ERR_PARAM);
 }
 
-TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarBitExact) {
+TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarWithin1Lsb) {
     ScopedRtcdRestore rtcd_restore;
     struct Tier {
         EbCpuFlags flags;
@@ -245,7 +278,7 @@ TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarBitExact) {
                     svt_aom_setup_common_rtcd_internal(t.flags);
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds),
                               MCD_SUCCESS);
-                    EXPECT_EQ(dc, ds);
+                    expect_near_u(dc, ds, t.name);
                 }
             } else {
                 std::vector<uint16_t> src(w * h), dc(w * h), ds(w * h);
@@ -266,7 +299,7 @@ TEST(McDenoiseTbilateralTest, AllSimdTiersMatchScalarBitExact) {
                     svt_aom_setup_common_rtcd_internal(t.flags);
                     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pds),
                               MCD_SUCCESS);
-                    EXPECT_EQ(dc, ds);
+                    expect_near_u(dc, ds, t.name);
                 }
             }
             svt_mcd_tbil_ctx_destroy(&ctx);
@@ -329,7 +362,7 @@ TEST(McDenoiseTbilateralTest, LargeDiameterAnd12BitDiam3MatchScalar) {
             if ((hw & fl) != fl) continue;
             svt_aom_setup_common_rtcd_internal(fl);
             ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pg), MCD_SUCCESS);
-            EXPECT_EQ(ref, got) << "diam=17 !d2";
+            expect_near_u(ref, got, "diam=17 !d2");
         }
         svt_mcd_tbil_ctx_destroy(&ctx);
     }
@@ -349,7 +382,7 @@ TEST(McDenoiseTbilateralTest, LargeDiameterAnd12BitDiam3MatchScalar) {
             if ((hw & fl) != fl) continue;
             svt_aom_setup_common_rtcd_internal(fl);
             ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pg), MCD_SUCCESS);
-            EXPECT_EQ(ref, got) << "diam=3 12b";
+            expect_near_u(ref, got, "diam=3 12b");
         }
         svt_mcd_tbil_ctx_destroy(&ctx);
     }
@@ -394,6 +427,11 @@ TEST(McDenoiseTbilateralTest, PoolNestedContention12BitDiam5MatchesScalar) {
     ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pr), MCD_SUCCESS);
 
     svt_aom_setup_common_rtcd_internal(mcd_test_hw_cpu_flags());
+    std::vector<uint16_t> st_ref((size_t)w * h, 0u);
+    McdPlane pst{w, h, w, true, st_ref.data()};
+    ASSERT_EQ(svt_mcd_tbil_plane_with_ctx(ctx, 0, &ps, &pst), MCD_SUCCESS);
+    expect_near_u(ref, st_ref, "12b diam=5 ST vs scalar");
+
     McdPool* pool = nullptr;
     ASSERT_EQ(svt_mcd_pool_create(4u, &pool), MCD_SUCCESS);
     std::vector<std::vector<uint16_t>> outs(n_jobs, std::vector<uint16_t>((size_t)w * h, 0u));
@@ -408,7 +446,8 @@ TEST(McDenoiseTbilateralTest, PoolNestedContention12BitDiam5MatchesScalar) {
     svt_mcd_pool_parallel_for_nested(pool, n_jobs, 1u, tbil_nested_job_fn, &c);
     EXPECT_EQ(c.rc.load(), MCD_SUCCESS);
     for (uint32_t i = 0; i < n_jobs; ++i) {
-        EXPECT_EQ(ref, outs[i]) << "job=" << i;
+        EXPECT_EQ(st_ref, outs[i]) << "same-ISA ST vs MT job=" << i;
+        expect_near_u(ref, outs[i], "job=" + std::to_string(i));
     }
     svt_mcd_pool_destroy(&pool, nullptr);
     svt_mcd_tbil_ctx_destroy(&ctx);

@@ -65,13 +65,6 @@ if(ENABLE_GPL_MVUTENSILS)
         mc_denoise_pel_sse2.c
         mc_denoise_tbilateral_sse2.c
     )
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-            set_source_files_properties(mc_denoise_cas_sse2.c mc_denoise_dfttest_sse2.c mc_denoise_tbilateral_sse2.c PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
-        else()
-            set_source_files_properties(mc_denoise_cas_sse2.c mc_denoise_dfttest_sse2.c mc_denoise_tbilateral_sse2.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-        endif()
-    endif()
 endif()
 
 set(asm_files

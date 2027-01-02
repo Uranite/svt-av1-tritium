@@ -105,17 +105,6 @@ if(ENABLE_GPL_MVUTENSILS)
     PUBLIC mc_denoise_me_neon.c
     PUBLIC mc_denoise_pel_neon.c
     PUBLIC mc_denoise_tbilateral_neon.c)
-  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-      set_source_files_properties(
-        mc_denoise_cas_neon.c mc_denoise_dfttest_neon.c mc_denoise_tbilateral_neon.c
-        PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
-    else()
-      set_source_files_properties(
-        mc_denoise_cas_neon.c mc_denoise_dfttest_neon.c mc_denoise_tbilateral_neon.c
-        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-    endif()
-  endif()
 endif()
 # Causes the files to be explicitly compiled with `-x c`, which is wrong.
 # https://cmake.org/cmake/help/git-master/policy/CMP0119.html

@@ -346,15 +346,6 @@ if(ENABLE_GPL_MVUTENSILS)
         mc_denoise_tbilateral.c
         mc_denoise_tbilateral.h
     )
-    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-            set_source_files_properties(mc_denoise_cas.c mc_denoise_tbilateral.c mc_denoise_dfttest.c
-                PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
-        else()
-            set_source_files_properties(mc_denoise_cas.c mc_denoise_tbilateral.c mc_denoise_dfttest.c
-                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-        endif()
-    endif()
 endif()
 
 add_library(CODEC OBJECT ${all_files})

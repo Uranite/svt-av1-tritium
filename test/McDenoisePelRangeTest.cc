@@ -260,9 +260,32 @@ void compare_dft_scalar_and_avx2(uint32_t w, uint32_t h, uint32_t bitdepth,
         svt_mcd_simd_dfttest_plane_with_ctx_c(ctx, &src, &scalar, bitdepth));
     EXPECT_EQ(MCD_SUCCESS,
               svt_mcd_simd_dfttest_plane_with_ctx(ctx, &src, &simd, bitdepth));
-    EXPECT_EQ(scalarbuf, simdbuf)
+    ASSERT_EQ(scalarbuf.size(), simdbuf.size());
+    uint32_t max_diff = 0;
+    uint64_t sum_diff = 0;
+    size_t n_diff = 0;
+    for (size_t i = 0; i < scalarbuf.size(); ++i) {
+        const uint32_t a = scalarbuf[i], b = simdbuf[i];
+        const uint32_t d = a > b ? a - b : b - a;
+        if (d > 0) {
+            ++n_diff;
+            sum_diff += d;
+            if (d > max_diff) max_diff = d;
+        }
+    }
+    const double n = static_cast<double>(scalarbuf.size());
+    const double mean_diff = static_cast<double>(sum_diff) / n;
+    const double frac_diff = static_cast<double>(n_diff) / n;
+    EXPECT_LE(max_diff, 1u)
         << "size=" << w << "x" << h << " bd=" << bitdepth
-        << " sigma=" << sigma_pct;
+        << " sigma=" << sigma_pct << " max_diff=" << max_diff
+        << " mean=" << mean_diff << " frac=" << frac_diff;
+    if (scalarbuf.size() >= 32u) {
+        EXPECT_LE(mean_diff, 0.05) << "size=" << w << "x" << h
+                                   << " bd=" << bitdepth;
+        EXPECT_LE(frac_diff, 0.05) << "size=" << w << "x" << h
+                                   << " bd=" << bitdepth;
+    }
     svt_mcd_dfttest_ctx_destroy(&ctx);
 }
 

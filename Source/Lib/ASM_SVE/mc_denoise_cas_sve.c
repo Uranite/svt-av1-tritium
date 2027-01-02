@@ -6,7 +6,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-// SVE CAS; compiled with -ffp-contract=off (no FMA) to bit-match scalar C reference
+// SVE CAS (FMA enabled)
 #include <arm_sve.h>
 #include <stdint.h>
 
@@ -39,8 +39,8 @@ static inline svfloat32_t cas_sharpen_sve(svbool_t pg, svint32_t a, svint32_t b,
 
     svfloat32_t w    = svmul_f32_x(pg, amp, vsharp);
     svfloat32_t sum4 = svcvt_f32_s32_x(pg, svadd_s32_x(pg, svadd_s32_x(pg, b, d), svadd_s32_x(pg, f, h)));
-    svfloat32_t num  = svadd_f32_x(pg, svmul_f32_x(pg, sum4, w), svcvt_f32_s32_x(pg, e));
-    svfloat32_t den  = svadd_f32_x(pg, svmul_f32_x(pg, vfour, w), vone);
+    svfloat32_t num  = svmla_f32_x(pg, svcvt_f32_s32_x(pg, e), sum4, w);
+    svfloat32_t den  = svmla_f32_x(pg, vone, vfour, w);
     return svdiv_f32_x(pg, num, den);
 }
 
