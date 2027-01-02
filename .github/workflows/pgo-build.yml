@@ -60,12 +60,12 @@ jobs:
           | macOS | arm64 | LLVM Project Clang LLD | `armv8.5-a+simd+crypto` + `apple-m3` |
 
           On Windows, FFMS2 is built into the binary and is always available.\
-          On Linux and macOS, if you want to use FFMS2, in addition to downloading the FFMS2 version, you need to install `ffms2` from your system package manager. For people that only uses pipe input, you can grab the non-FFMS2 version.\
+          On Linux and macOS, if you want to use FFMS2, in addition to downloading the FFMS2 version, you need to install `ffms2` from your system package manager. If you only do y4m/yuv or pipe input, you can grab the non-FFMS2 version.\
 
           On x86-64 systems, no matter if you're on an Intel or AMD system, you should try these builds in the order of `icelake-server` + `znver5` ⇒ `znver2` ⇒ `x86-64-v3` + `znver2`.\
           If your CPU doesn't support the features required by the `icelake-server` + `znver5` version, often indicated by crashing outright when attempting to make any encodes, you can try the `znver2` version and see if that works. If not, then the `x86-64-v3` + `znver2` version, which should always work on any modern systems.\
 
-          Not every variant listed above is guaranteed to be present in a given release. Which builds are published depends on the GitHub Actions runner the workflow is assigned to: if that runner's CPU doesn't support a variant's required features, that variant is skipped and no file is uploaded. For example, a runner without `icelake-server` support produces no `icelake-server` build for that run. Check the release assets for what is actually available.
+          Not every variant is guaranteed in each release. Builds requiring CPU features unsupported by the assigned GitHub Actions runner are skipped. Check the release assets for what is available.
 
           Thanks to studies and contributions from afed, Emre, Ironclad, Itachi Uchiha, Khaoklong, Miss Ashenlight, Soda, SwareJonge, Trix, Yiss, and other people in the community for discovering the method to build the fastest binary.
         prerelease: false
